@@ -1,0 +1,926 @@
+{
+  "schema_version": "1.0.0",
+  "kb_version": "mvp15_care_v1",
+  "last_reviewed": "2026-12-26",
+  "geographic_context": "India primary (TNAU Agritech Portal) with international university extension supplementary references (UC IPM, Cornell Vegetables, UW-Madison Extension, UF/IFAS Extension).",
+  "policy": {
+    "no_pesticide_dosages": true,
+    "no_biological_recovery_claims": true,
+    "require_in_distribution_screening": true,
+    "require_above_uncertainty_threshold": true,
+    "disclaimer": "Educational care guidance based on verified agricultural extension sources. It is not a certified agronomic diagnosis or prescription. Disease prevalence, resistant cultivars, and approved management options vary by region and season. Archival agricultural pages linked as references may contain outdated, hazardous, or region-restricted chemical recommendations; never apply any chemical product without verifying current CIBRC registration (in India), local regulatory approval, and official label instructions. Consult a qualified agronomist, Krishi Vigyan Kendra (KVK), or local agricultural extension service before taking disease-specific or chemical management action."
+  },
+  "entries": {
+    "Pepper,_bell___Bacterial_spot": {
+      "class_name": "Pepper,_bell___Bacterial_spot",
+      "plant_name": "Bell Pepper",
+      "disease_name": "Bacterial Spot",
+      "category": "bacterial",
+      "pathogen_or_agent": "Xanthomonas species (e.g., Xanthomonas campestris / euvesicatoria / vesicatoria)",
+      "contagious_spread_risk": "high",
+      "escalation_level": "prompt",
+      "summary": "A warm-weather bacterial disease of chilli and bell pepper affecting leaves, stems, and fruit, spread readily by rain splash, overhead irrigation, and handling wet foliage.",
+      "visual_check_notes": [
+        "Inspect both leaf surfaces for small circular or irregular dark-brown to greasy-looking spots that may turn lighter in the center.",
+        "Check developing fruit for small raised, water-soaked or scabby brown lesions.",
+        "Note that leaf yellowing and premature leaf drop can mimic nutrient stress or mite feeding."
+      ],
+      "immediate_inspection": [
+        "Inspect nearby pepper plants because bacterial spot spreads readily within crowded beds. (Note: UC IPM states that some Xanthomonas strains favor pepper over tomato, though nearby solanaceous crops should still be monitored.)",
+        "Check whether symptoms began after rain, overhead watering, or wet-foliage handling.",
+        "Examine stems and young shoots for dark canker-like streaks or dieback."
+      ],
+      "cultural_practices": [
+        "Avoid pruning, tying, or harvesting while leaves are wet to reduce plant-to-plant spread.",
+        "Switch from overhead watering to furrow, soil-level, or drip irrigation so leaves dry quickly.",
+        "Carefully remove and dispose of severely affected fallen leaves and plant debris rather than composting them.",
+        "General horticultural hygiene: clean and sanitize stakes, clips, and pruning tools between plants."
+      ],
+      "prevention": [
+        "Start with indexed pathogen-free/certified seed or healthy, spot-free transplants.",
+        "Rotate away from peppers and other solanaceous crops for at least one year.",
+        "General horticultural practice: provide adequate spacing and airflow, and use mulch to reduce soil splash onto lower leaves.",
+        "Ask local seed suppliers or extension specialists about bacterial-spot-resistant cultivars suited to your region."
+      ],
+      "escalation_guidance": [
+        "Contact a local Krishi Vigyan Kendra (KVK), state agricultural university clinic, or extension specialist promptly if spotting spreads rapidly across young foliage or fruit.",
+        "There is no cure for tissue already infected by bacteria; verify the diagnosis locally before considering any registered bactericide or copper-based product."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Approved bactericide options and resistance risks vary by region and must follow official local product labels."
+      ],
+      "regional_note": "TNAU Agritech Portal covers chilli and capsicum bacterial leaf spot in Indian growing conditions; local race prevalence and resistant hybrids differ across states and seasons.",
+      "visual_tracking_note": "Follow-up leaf photos can help track visible changes in dark spot area or leaf coverage, but cannot confirm bacterial eradication or prove biological recovery.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Chilli Diseases: Bacterial Leaf Spot",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/chilli_diseases_4.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, pathogen context, cultural management",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Bacterial Spot / Peppers Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/peppers/bacterial-spot/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary pathogen management, sanitation, and irrigation practices",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Pepper,_bell___healthy": {
+      "class_name": "Pepper,_bell___healthy",
+      "plant_name": "Bell Pepper",
+      "disease_name": "Healthy",
+      "category": "healthy",
+      "pathogen_or_agent": null,
+      "contagious_spread_risk": "none",
+      "escalation_level": "routine",
+      "summary": "No disease class was identified on this bell pepper leaf image. Continue routine monitoring and balanced horticultural care.",
+      "visual_check_notes": [
+        "Check leaf undersides periodically for tiny pests, webbing, or early water-soaked flecks.",
+        "Confirm lower leaves remain free of dark spots, curling, or abnormal yellowing."
+      ],
+      "immediate_inspection": [
+        "Observe soil moisture a few centimeters below the surface before watering.",
+        "Check overall plant vigor, blossom set, and airflow around the canopy."
+      ],
+      "cultural_practices": [
+        "Keep watering consistent at the root zone and avoid keeping foliage wet overnight.",
+        "Maintain well-drained soil with balanced nutrition based on soil testing rather than excess nitrogen.",
+        "Support heavy fruiting stems and remove weeds competing for light and moisture."
+      ],
+      "prevention": [
+        "Use clean, disease-free transplants and rotate away from solanaceous crops between seasons.",
+        "Apply organic or plastic mulch to conserve soil moisture and reduce rain splash.",
+        "Inspect new plants before placing them close to established crops."
+      ],
+      "escalation_guidance": [
+        "No urgent escalation is needed when foliage looks uniform and vigorous.",
+        "Rescan and consult a local KVK or extension specialist if spots, wilting, curling, or fruit blemishes appear."
+      ],
+      "non_chemical_notes": [
+        "No preventive chemical treatments are recommended on healthy-looking plants without local risk or expert advice."
+      ],
+      "regional_note": "Capsicum cultivation practices (season, polyhouse vs open field, and spacing) vary across Indian agro-climatic zones; consult local state horticultural guidelines.",
+      "visual_tracking_note": "Periodic photos can establish a visual baseline for leaf color and canopy coverage, but healthy-looking images cannot rule out early or latent infections.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Horticulture :: Vegetables :: Capsicum",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/horticulture/horti_vegetables_capsicum.html",
+          "jurisdiction": "india",
+          "evidence_scope": "baseline capsicum cultivation and crop-care practices",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Peppers Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/peppers/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary integrated monitoring and cultural care",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Potato___Early_blight": {
+      "class_name": "Potato___Early_blight",
+      "plant_name": "Potato",
+      "disease_name": "Early Blight",
+      "category": "fungal",
+      "pathogen_or_agent": "Alternaria solani",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A common fungal disease of potato causing brown-to-black leaf spots with concentric rings, typically starting on older, lower foliage and stressed vines.",
+      "visual_check_notes": [
+        "Look for angular or oval dark-brown spots containing concentric rings that form a target-like pattern.",
+        "Check whether older lower leaves are affected first while upper young leaves remain greener.",
+        "Differentiate from late blight, which shows water-soaked dark blotches and white underside growth in humid weather."
+      ],
+      "immediate_inspection": [
+        "Inspect lower and inner canopy leaves across multiple plants to see how widely lesions occur.",
+        "Check for signs of water or nutrient stress, which can increase susceptibility to early blight.",
+        "When harvesting, inspect tubers for dark, sunken surface lesions."
+      ],
+      "cultural_practices": [
+        "Maintain steady soil moisture and balanced plant nutrition so vines are not unduly stressed.",
+        "Avoid overhead irrigation late in the day so foliage dries quickly.",
+        "Remove and destroy severely affected plant debris after harvest rather than leaving it in the field."
+      ],
+      "prevention": [
+        "Plant certified disease-free seed tubers rather than saved store-bought tubers.",
+        "Rotate away from potato, tomato, eggplant, and pepper crops to reduce carryover in soil debris.",
+        "Ask local agricultural agencies about tolerant or resistant potato cultivars suited to your area."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK, potato research extension contact, or agronomist if lesions spread rapidly into the upper canopy or tuber symptoms appear.",
+        "Verify visually similar diseases (such as late blight) before choosing any fungicide program."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Fungicide selection and timing depend on local registration and disease pressure."
+      ],
+      "regional_note": "TNAU notes early blight occurs in both hills and plains in India; suitable resistant cultivars (such as locally recommended Kufri lines) depend on state recommendations.",
+      "visual_tracking_note": "Repeated leaf images may reflect changes in visible spotting or yellowing over time, but do not measure tuber impact or prove biological recovery.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Potato Diseases: Early Blight",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/crop_prot_crop%20diseases_veg_potato_2.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, debris survival, sanitation, resistant variety context",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Early Blight / Potato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/potato/early-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary cultural and irrigation management practices",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Potato___Late_blight": {
+      "class_name": "Potato___Late_blight",
+      "plant_name": "Potato",
+      "disease_name": "Late Blight",
+      "category": "oomycete",
+      "pathogen_or_agent": "Phytophthora infestans",
+      "contagious_spread_risk": "high",
+      "escalation_level": "urgent",
+      "summary": "A rapidly destructive water-mold disease affecting potato leaves, stems, and tubers during cool, damp, humid weather. It can spread quickly between potato and tomato plantings.",
+      "visual_check_notes": [
+        "Check for irregular water-soaked spots turning dark purple-brown or black, not limited by leaf veins.",
+        "Inspect leaf undersides during cool, humid mornings for white cottony growth around lesion margins.",
+        "Check stems for dark lesions or breakage, and watch tubers for purplish-brown discoloration."
+      ],
+      "immediate_inspection": [
+        "Inspect surrounding potato and tomato plants urgently because airborne spores travel rapidly in cool, wet weather.",
+        "Avoid brushing through wet foliage and transferring spores to unaffected areas.",
+        "Separate suspect vines or debris from healthy stock and avoid composting infected material."
+      ],
+      "cultural_practices": [
+        "Improve field or bed drainage and reduce standing humidity inside the canopy.",
+        "Avoid overhead irrigation, especially during cool evenings or foggy weather.",
+        "Minimize bruising of tubers during harvest and avoid leaving culled or volunteer potatoes nearby.",
+        "When foliage has late blight and tubers are at risk, allow vines to die completely for about two to three weeks before harvest (per UC IPM) to reduce tuber infection."
+      ],
+      "prevention": [
+        "Use certified disease-free seed tubers and resistant cultivars recommended for your region.",
+        "Practice crop rotation and remove volunteer potato and tomato plants that harbor inoculum.",
+        "Monitor local late-blight advisories closely during cool, humid, or foggy spells."
+      ],
+      "escalation_guidance": [
+        "Urgent: Contact your local KVK, state agricultural department, or plant diagnostic clinic promptly to confirm late blight.",
+        "Because late blight spreads rapidly and affects neighboring farms/gardens, obtain immediate local guidance on containment and approved management options."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Late blight management requires prompt, region-specific guidance and official label compliance."
+      ],
+      "regional_note": "TNAU notes late blight across potato-growing regions under cool, humid conditions; local blight advisories and resistant Kufri varieties vary significantly by state.",
+      "visual_tracking_note": "Do not delay expert verification while waiting for photo comparisons. Visual metrics cannot evaluate stem infection, tuber rot, or airborne disease spread.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Potato Diseases: Late Blight",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/crop_prot_crop%20diseases_veg_potato_1.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, tuber impact, resistant varieties, harvest care",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Late Blight / Potato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/potato/late-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary cultural and containment guidance",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "Cornell Vegetables (Cornell University)",
+          "title": "Late Blight Disease Factsheet",
+          "domain": "vegetables.cornell.edu",
+          "url": "https://www.vegetables.cornell.edu/pest-management/disease-factsheets/late-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary symptom comparison and sanitation",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Potato___healthy": {
+      "class_name": "Potato___healthy",
+      "plant_name": "Potato",
+      "disease_name": "Healthy",
+      "category": "healthy",
+      "pathogen_or_agent": null,
+      "contagious_spread_risk": "none",
+      "escalation_level": "routine",
+      "summary": "No disease class was identified on this potato leaf image. Continue routine monitoring and sound tuber-and-foliage management.",
+      "visual_check_notes": [
+        "Periodically check lower leaves and leaf undersides for spots, pests, or fuzzy growth.",
+        "Watch for yellowing, wilting, or exposed greening tubers at the soil surface."
+      ],
+      "immediate_inspection": [
+        "Check soil moisture and drainage around the ridges.",
+        "Verify that emerging tubers remain covered with soil."
+      ],
+      "cultural_practices": [
+        "Hill soil around growing stems to shield developing tubers from light and surface spores.",
+        "Maintain even soil moisture without prolonged waterlogging.",
+        "Support vigorous growth with balanced nutrition tailored to local soil tests."
+      ],
+      "prevention": [
+        "Use certified disease-free seed tubers (or recommended true potato seed systems where appropriate).",
+        "Rotate away from potato, tomato, eggplant, and pepper between growing cycles.",
+        "Keep plots free of weeds and volunteer potato plants."
+      ],
+      "escalation_guidance": [
+        "No urgent escalation is needed while foliage remains healthy and vigorous.",
+        "Inspect promptly and rescan during cool, humid, or foggy weather, or if leaf lesions appear."
+      ],
+      "non_chemical_notes": [
+        "No preventive chemical treatments are prescribed for healthy foliage without local blight-risk advisories or expert guidance."
+      ],
+      "regional_note": "Planting season, hilling schedule, and seed systems differ between Indian hills and plains; refer to local state agricultural university recommendations.",
+      "visual_tracking_note": "Foliage photos help track visible leaf appearance over time, but cannot inspect soil-borne diseases or underground tuber health.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Horticulture :: Vegetables :: Potato",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/horticulture/horti_vegetables_potato.html",
+          "jurisdiction": "india",
+          "evidence_scope": "seed health and baseline potato cultivation practices",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Potato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/potato/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary monitoring and integrated management",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Bacterial_spot": {
+      "class_name": "Tomato___Bacterial_spot",
+      "plant_name": "Tomato",
+      "disease_name": "Bacterial Spot",
+      "category": "bacterial",
+      "pathogen_or_agent": "Xanthomonas species (e.g., Xanthomonas axonopodis pv. vesicatoria complex)",
+      "contagious_spread_risk": "high",
+      "escalation_level": "prompt",
+      "summary": "A warm, wet-weather bacterial disease of tomato causing small dark spots on leaves and raised scabby spots on fruit, spread by splashing rain, irrigation, and wet handling.",
+      "visual_check_notes": [
+        "Look for small, circular, water-soaked brown spots on leaves often surrounded by a yellow halo.",
+        "Unlike early blight, bacterial spot lesions lack distinct concentric bullseye rings.",
+        "Check green fruit for small water-soaked specks that mature into rough, scabby brown spots."
+      ],
+      "immediate_inspection": [
+        "Inspect older and mid-canopy leaves, stems, and developing fruit across neighboring tomato and pepper plants.",
+        "Note whether symptoms worsened after warm rain, heavy dew, or overhead watering.",
+        "Avoid touching healthy plants immediately after handling wet, spotted foliage."
+      ],
+      "cultural_practices": [
+        "Water at the base of the plant (drip or soil-level irrigation) to keep leaves dry.",
+        "Do not prune, tie, or harvest while plants are wet.",
+        "Remove and dispose of badly infected plant debris carefully (avoid composting diseased vines).",
+        "Sanitize pruning tools, stakes, and hands between suspect and healthy plants."
+      ],
+      "prevention": [
+        "Use certified pathogen-free seed and clean, inspected transplants.",
+        "Rotate away from tomato, pepper, potato, and other solanaceous crops.",
+        "Mulch around plants to limit soil splash and provide adequate spacing for airflow."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK or plant diagnostic clinic to distinguish bacterial spot from bacterial speck or fungal leaf spots such as Septoria.",
+        "There is no cure for already infected plant tissue; obtain local guidance before using any registered copper or bactericide product."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Approved management products and bacterial resistance profiles vary by region."
+      ],
+      "regional_note": "TNAU Agritech Portal covers tomato bacterial leaf spot under Indian warm, humid conditions; local strain resistance and recommended bactericides vary by state.",
+      "visual_tracking_note": "Follow-up leaf photos may show changes in visible spotting or yellowing, but cannot confirm bacterial clearance or prove biological recovery.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Bacterial Leaf Spot",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_11.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, favorable weather, clean-seed prevention",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Bacterial Spot / Tomato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/bacterial-spot/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary sanitation and irrigation guidance",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "University of Wisconsin-Madison Extension",
+          "title": "Bacterial Spot of Tomato",
+          "domain": "hort.extension.wisc.edu",
+          "url": "https://hort.extension.wisc.edu/articles/bacterial-spot-of-tomato/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary symptom differentiation and clean transplants",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Early_blight": {
+      "class_name": "Tomato___Early_blight",
+      "plant_name": "Tomato",
+      "disease_name": "Early Blight",
+      "category": "fungal",
+      "pathogen_or_agent": "Alternaria solani",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A common fungal disease of tomato favored by warm, humid weather and rain splash, typically causing dark concentric bullseye spots on older lower leaves.",
+      "visual_check_notes": [
+        "Inspect older lower leaves for brown-to-black spots with concentric rings surrounded by yellowing.",
+        "Check stems near the soil line for dark sunken lesions and fruit near the calyx/stem attachment for leathery dark spots.",
+        "Compare carefully with Septoria leaf spot (smaller spots with pale centers and dark specks) and target spot."
+      ],
+      "immediate_inspection": [
+        "Examine the lower canopy to determine how high symptoms have progressed up the plant.",
+        "Check foliage density, airflow, and whether leaves remain wet for long periods.",
+        "Inspect developing fruit near the stem end for early sunken lesions."
+      ],
+      "cultural_practices": [
+        "Stake or cage plants to lift foliage off the soil and improve air circulation.",
+        "Remove the lowest severely affected leaves carefully (without excessive defoliation) to slow splash-driven spread.",
+        "Water at the root zone instead of overhead so leaves dry rapidly.",
+        "Collect and dispose of infected fallen leaves and post-harvest crop debris."
+      ],
+      "prevention": [
+        "Apply organic or plastic mulch around the base to reduce soil splash onto lower leaves.",
+        "Rotate away from tomato, potato, pepper, and other solanaceous crops.",
+        "Space plants properly and keep plants healthy with balanced soil nutrition and steady watering."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK or extension specialist if lesions move rapidly into the upper canopy, if stem collar rot develops, or before selecting any fungicide product."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Use only locally registered products in accordance with official label instructions."
+      ],
+      "regional_note": "TNAU Agritech Portal covers early blight management for warm, humid Indian tomato conditions; fungicide registrations and resistant hybrids differ by region.",
+      "visual_tracking_note": "Repeated leaf photos may track visible discoloration trends over time, but do not independently prove biological recovery or measure overall plant severity.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Early Blight",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_2.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, favorable conditions, sanitation, rotation",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Early Blight / Tomato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/early-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary cultural and irrigation guidance",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "University of Wisconsin-Madison Extension",
+          "title": "Early Blight",
+          "domain": "hort.extension.wisc.edu",
+          "url": "https://hort.extension.wisc.edu/articles/early-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary look-alike differentiation and garden sanitation",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Late_blight": {
+      "class_name": "Tomato___Late_blight",
+      "plant_name": "Tomato",
+      "disease_name": "Late Blight",
+      "category": "oomycete",
+      "pathogen_or_agent": "Phytophthora infestans",
+      "contagious_spread_risk": "high",
+      "escalation_level": "urgent",
+      "summary": "A severe, fast-moving water-mold disease of tomato (and potato) favored by cool, humid, wet weather that can damage leaves, stems, and fruit rapidly.",
+      "visual_check_notes": [
+        "Check for large, irregular water-soaked dark-green, brown, or black blotches on leaves and stems.",
+        "Look on leaf undersides in high humidity for a thin white fuzzy growth around lesion edges.",
+        "Inspect fruit for firm, dark-brown, greasy or water-soaked rot patches."
+      ],
+      "immediate_inspection": [
+        "Check all nearby tomato and potato plants immediately because spores disperse rapidly via wind and moisture.",
+        "Avoid handling healthy plants after inspecting suspect wet vines.",
+        "Do not compost suspect leaves, stems, or fruit."
+      ],
+      "cultural_practices": [
+        "Improve soil drainage and canopy airflow immediately where practical.",
+        "Eliminate overhead watering to reduce prolonged leaf wetness.",
+        "Isolate or remove severely affected plant material carefully so it does not remain a spore source."
+      ],
+      "prevention": [
+        "Start with certified disease-free transplants and consider resistant varieties suited to your region.",
+        "Rotate away from tomato and potato crops and eliminate volunteer plants nearby.",
+        "Monitor foliage closely during cool, rainy, foggy, or high-humidity periods."
+      ],
+      "escalation_guidance": [
+        "Urgent: Contact a local KVK, state horticulture officer, or plant diagnostic clinic right away for rapid confirmation.",
+        "Do not wait for multi-day photo comparisons if lesions spread rapidly during cool, damp weather."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Approved protectant options and resistance management must follow local extension recommendations."
+      ],
+      "regional_note": "Outbreak timing depends heavily on local cool-wet weather and airborne spore sources; check state agricultural university or ICAR advisories in your region.",
+      "visual_tracking_note": "Visual leaf metrics cannot evaluate stem lesions, fruit rot, or rapid airborne spread, and should never delay urgent expert verification.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Late Blight",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_8.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, favorable weather, drainage and rotation",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Late Blight / Tomato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/late-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary management and containment",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "Cornell Vegetables (Cornell University)",
+          "title": "Late Blight Disease Factsheet",
+          "domain": "vegetables.cornell.edu",
+          "url": "https://www.vegetables.cornell.edu/pest-management/disease-factsheets/late-blight/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary symptom differentiation and sanitation",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Leaf_Mold": {
+      "class_name": "Tomato___Leaf_Mold",
+      "plant_name": "Tomato",
+      "disease_name": "Leaf Mold",
+      "category": "fungal",
+      "pathogen_or_agent": "Passalora fulva (syn. Fulvia fulva / Cladosporium fulvum)",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A fungal foliar disease strongly associated with prolonged high humidity, most commonly seen in greenhouses, polyhouses, and high tunnels rather than dry open fields.",
+      "visual_check_notes": [
+        "Look for pale greenish-yellow spots without crisp borders on the upper leaf surface.",
+        "Flip the leaf over: a velvety olive-green to brown mold directly beneath upper spots is the key visual clue.",
+        "Check whether older lower leaves are affected first during humid, poorly ventilated periods."
+      ],
+      "immediate_inspection": [
+        "Inspect leaf undersides throughout the lower and middle canopy, especially near corners with stagnant air.",
+        "Check whether the crop is in a polyhouse, greenhouse, or humid dense outdoor canopy.",
+        "Review recent humidity, airflow, and evening condensation patterns."
+      ],
+      "cultural_practices": [
+        "In greenhouse or high-tunnel outbreaks, Cornell Vegetables advises removing diseased plants (and surrounding affected plants) to curb spread, disposing of infected material, and sterilizing equipment.",
+        "Rotate crops and, where movable high tunnels are used, relocate tunnels between cycles to reduce disease pressure.",
+        "General humidity-reduction practice (not stated verbatim in the Cornell excerpt): increase ventilation and spacing, water at the soil surface early in the day, and prune excess suckers to reduce prolonged leaf wetness."
+      ],
+      "prevention": [
+        "Select leaf-mold-resistant cultivars when growing in protected cultivation (polyhouses/greenhouses).",
+        "Avoid overcrowding and prolonged high relative humidity inside enclosed structures.",
+        "Start with clean seed and healthy transplants."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK or plant pathology specialist if olive-green underside mold persists despite ventilation improvements, or before selecting any approved fungicide."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Humidity and ventilation control are foundational in protected cultivation."
+      ],
+      "regional_note": "No dedicated standalone TNAU Agritech page for tomato leaf mold was verified during this phase; guidance draws on Cornell Vegetables extension literature and must be adapted locally for Indian polyhouse/open-field conditions.",
+      "visual_tracking_note": "Upper-leaf photos often miss the diagnostic velvety mold on the underside. Visual color metrics alone do not confirm fungal control or biological recovery.",
+      "sources": [
+        {
+          "institution": "Cornell Vegetables (Cornell University)",
+          "title": "Tomato Leaf Mold Disease Factsheet",
+          "domain": "vegetables.cornell.edu",
+          "url": "https://www.vegetables.cornell.edu/pest-management/disease-factsheets/tomato-leaf-mold/",
+          "jurisdiction": "international",
+          "evidence_scope": "symptoms, humidity drivers, greenhouse ventilation, sanitation, resistance",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Septoria_leaf_spot": {
+      "class_name": "Tomato___Septoria_leaf_spot",
+      "plant_name": "Tomato",
+      "disease_name": "Septoria Leaf Spot",
+      "category": "fungal",
+      "pathogen_or_agent": "Septoria lycopersici",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A foliar fungal disease of tomato producing numerous small circular spots with gray/tan centers and dark borders, commonly starting on lower leaves in wet, humid weather.",
+      "visual_check_notes": [
+        "Look for small, round spots with pale gray centers and dark margins, typically lacking concentric bullseye rings.",
+        "With a hand lens, tiny black specks (fruiting bodies/pycnidia) may be visible inside the spot centers.",
+        "Note that fruit is rarely infected directly, though severe leaf loss can expose fruit to sunscald."
+      ],
+      "immediate_inspection": [
+        "Inspect lowest leaves closest to the soil first to confirm upward progression.",
+        "Check for look-alikes such as early blight (concentric rings) or bacterial spot (raised scabby fruit lesions).",
+        "Assess splash exposure from bare soil or overhead watering."
+      ],
+      "cultural_practices": [
+        "Remove and destroy infected lower leaves early to slow upward spread.",
+        "Avoid overhead irrigation and switch to base/drip watering early in the day.",
+        "Stake, cage, and space plants so foliage dries quickly after rain or dew.",
+        "Clean up and discard fallen plant debris rather than composting it."
+      ],
+      "prevention": [
+        "Apply mulch under plants to block soil-borne spores from splashing onto lower leaves.",
+        "Rotate away from tomato and related solanaceous crops between seasons.",
+        "Keep nightshade weeds controlled around the growing area."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK or extension specialist if defoliation climbs rapidly up the canopy or to confirm diagnosis against early blight and bacterial spot before using any fungicide."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Follow official local product labels for any registered protectant fungicide."
+      ],
+      "regional_note": "TNAU Agritech Portal covers Septoria leaf spot under Indian tomato crop protection guidelines; disease severity varies with regional monsoon humidity.",
+      "visual_tracking_note": "Small leaf spots may be under-counted by conservative computer-vision filters. Repeated photos are descriptive only and do not prove biological recovery.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Septoria Leaf Spot",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_4.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, debris removal, seed treatment context",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "University of Wisconsin-Madison Extension",
+          "title": "Septoria Leaf Spot",
+          "domain": "hort.extension.wisc.edu",
+          "url": "https://hort.extension.wisc.edu/articles/septoria-leaf-spot/",
+          "jurisdiction": "international",
+          "evidence_scope": "tomato-specific symptom differentiation, thinning/airflow, debris destruction, crop rotation",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Spider_mites Two-spotted_spider_mite": {
+      "class_name": "Tomato___Spider_mites Two-spotted_spider_mite",
+      "plant_name": "Tomato",
+      "disease_name": "Spider Mites (Two-Spotted Spider Mite)",
+      "category": "pest",
+      "pathogen_or_agent": "Tetranychus urticae / Tetranychus spp. (arachnid pest)",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A sap-feeding mite pest favored by hot, dry, dusty conditions. Heavy infestations cause stippling, bronzing/reddish-brown discoloration, fine silken webbing, and leaf drying.",
+      "visual_check_notes": [
+        "Use a hand lens on leaf undersides to check for tiny moving mites, pale stippling, and fine silken webbing.",
+        "Note bronzing, dusty coating, or pale/reddish-brown drying along leaves during warm, dry weather.",
+        "Distinguish mite stippling from nutrient deficiency or viral mottling by verifying physical mites or webbing."
+      ],
+      "immediate_inspection": [
+        "Inspect leaf undersides on plants along dry, dusty borders or protected-structure edges first.",
+        "Check plants for drought stress, which accelerates mite buildup.",
+        "Look for beneficial predatory mites or natural enemies before considering broad-spectrum sprays."
+      ],
+      "cultural_practices": [
+        "Maintain proper irrigation to reduce plant drought stress.",
+        "Reduce dust around the crop border (dust suppresses predatory mites and favors spider mites).",
+        "Remove and bag heavily infested leaves or spent plants rather than spreading them through the garden.",
+        "Avoid unnecessary broad-spectrum insecticides that kill beneficial natural enemies."
+      ],
+      "prevention": [
+        "Monitor plants closely during hot, dry spells and inspect new transplants before placement.",
+        "Conserve natural enemies (such as predatory mites and minute pirate bugs) in integrated management programs.",
+        "Control nearby weed hosts that can harbor mite populations."
+      ],
+      "escalation_guidance": [
+        "Confirm actual mite presence with a hand lens before taking pest-control action.",
+        "Consult a local KVK or extension specialist for locally approved miticide or insecticidal-soap options if populations expand rapidly."
+      ],
+      "non_chemical_notes": [
+        "No pesticide/miticide dosages, brand names, or spray schedules are provided. Broad-spectrum insecticides can worsen mite outbreaks by harming predators."
+      ],
+      "regional_note": "TNAU Agritech Portal covers red spider mites (Tetranychus spp.) on tomato in India; specific local mite species and approved biological/miticidal controls vary by state.",
+      "visual_tracking_note": "Photos of upper leaf surfaces often miss mites and webbing underneath; visual discoloration metrics do not measure live mite population counts or prove pest elimination.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Insect & Mite Pests: Red Spider Mite",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato/tomato_7.html",
+          "jurisdiction": "india",
+          "evidence_scope": "damage symptoms, bronzing, and webbing on tomato",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Spider Mites / Home and Landscape",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/home-and-landscape/spider-mites/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary cultural controls, dust reduction, and natural-enemy conservation",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Target_Spot": {
+      "class_name": "Tomato___Target_Spot",
+      "plant_name": "Tomato",
+      "disease_name": "Target Spot",
+      "category": "fungal",
+      "pathogen_or_agent": "Corynespora cassiicola",
+      "contagious_spread_risk": "moderate",
+      "escalation_level": "prompt",
+      "summary": "A fungal foliar and fruit disease of tomato common in warm, humid regions and protected structures, causing necrotic target-like leaf spots and pitted fruit lesions.",
+      "visual_check_notes": [
+        "Look for small pinpoint-to-enlarging brown necrotic spots with light-brown centers, dark rings, and occasional yellow halos.",
+        "Check fruit for small sunken flecks that can expand into deeply pitted necrotic lesions.",
+        "Because foliage symptoms strongly resemble early blight, bacterial spot, and gray leaf spot, avoid relying on leaf appearance alone."
+      ],
+      "immediate_inspection": [
+        "Inspect lower and middle leaves, stems/petioles, and green or ripening fruit for pitted lesions.",
+        "Check for dense canopy conditions, prolonged leaf wetness, and alternative nearby weed hosts.",
+        "Note recent warm, humid, or rainy weather patterns."
+      ],
+      "cultural_practices": [
+        "Remove and destroy severely affected crop residue and nearby volunteer tomato plants (per UF/IFAS PP351).",
+        "General foliar-hygiene practice (not stated verbatim in UF/IFAS PP351): improve canopy airflow through staking, proper spacing, and selective pruning, and avoid overhead irrigation so continuous leaf wetness is minimized."
+      ],
+      "prevention": [
+        "Start with clean, healthy transplants and rotate tomato plantings with non-solanaceous crops (per UF/IFAS PP351).",
+        "Eliminate weeds (especially Solanaceae family), volunteers, and diseased crop debris that harbor Corynespora cassiicola inoculum.",
+        "Important resistance limitation: UF/IFAS PP351 notes there is no commercially available host resistance to target spot in tomato, and control can remain difficult during favorable warm, humid weather even when fungicides are used."
+      ],
+      "escalation_guidance": [
+        "Consult a local KVK or plant diagnostic lab to distinguish target spot from early blight, Septoria, or bacterial spot.",
+        "Professional guidance is especially important before fungicide selection because Corynespora cassiicola can develop resistance to several site-specific fungicide classes."
+      ],
+      "non_chemical_notes": [
+        "No pesticide dosages, brand names, or spray schedules are provided. Resistance management and approved options require region-specific extension advice."
+      ],
+      "regional_note": "No dedicated standalone TNAU Agritech page for tomato target spot was verified during this phase; guidance draws on UF/IFAS Extension publication PP351 (Florida warm-humid context) and should be verified locally for Indian agro-climatic conditions.",
+      "visual_tracking_note": "Visual leaf discoloration metrics cannot reliably differentiate target spot from early blight or prove fungal clearance / biological recovery.",
+      "sources": [
+        {
+          "institution": "UF/IFAS Extension (University of Florida)",
+          "title": "PP351: Target Spot of Tomato in Florida",
+          "domain": "ask.ifas.ufl.edu",
+          "url": "https://ask.ifas.ufl.edu/publication/PP351",
+          "jurisdiction": "international",
+          "evidence_scope": "symptoms, pathogen biology, cultural prevention, and fungicide-resistance caution",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Tomato_Yellow_Leaf_Curl_Virus": {
+      "class_name": "Tomato___Tomato_Yellow_Leaf_Curl_Virus",
+      "plant_name": "Tomato",
+      "disease_name": "Yellow Leaf Curl Virus",
+      "category": "viral",
+      "pathogen_or_agent": "Tomato yellow leaf curl virus / Begomovirus complex (whitefly-transmitted)",
+      "contagious_spread_risk": "high",
+      "escalation_level": "urgent",
+      "summary": "A whitefly-transmitted viral disease with no cure once a plant is infected. Infected plants show severe stunting, curled/crinkled small leaves, marginal yellowing, and poor fruit set.",
+      "visual_check_notes": [
+        "Check young upper leaves for strong upward or downward curling, puckering, thickened/leathery texture, and marginal yellowing.",
+        "Look for overall stunting, shortened internodes, bushy lateral growth, and flower drop.",
+        "Inspect leaf undersides for adult whiteflies (Bemisia tabaci), the insect vector."
+      ],
+      "immediate_inspection": [
+        "Inspect the entire plant and nearby tomatoes for whiteflies and curling new growth.",
+        "Check surrounding weeds and volunteer plants that may act as virus or whitefly reservoirs.",
+        "Isolate suspect seedlings/plants promptly until verified so vectors do not spread the virus."
+      ],
+      "cultural_practices": [
+        "There is no cure for viral infection inside a plant; focus on protecting unaffected plants from whitefly transmission.",
+        "Use physical insect-proof netting for nurseries and protected cultivation where feasible.",
+        "Remove alternate weed hosts and crop residues promptly, and install monitoring tools such as yellow sticky traps.",
+        "Discuss removal (roguing) and disposal of confirmed infected plants with a local extension specialist to limit spread."
+      ],
+      "prevention": [
+        "Select locally recommended resistant or tolerant tomato cultivars/hybrids.",
+        "Raise nurseries under insect-proof protected conditions and plant only virus-free transplants.",
+        "Use barrier crops where regionally recommended and maintain weed-free field borders.",
+        "Consider a host-free break between tomato crops in heavily affected areas."
+      ],
+      "escalation_guidance": [
+        "Urgent: Leaf-curl viruses cannot be confirmed with certainty from a single leaf photo alone. Submit suspect samples to a local KVK, state agricultural university, or plant diagnostic lab before removing entire plantings.",
+        "Obtain local vector-management guidance rather than applying unverified chemical sprays."
+      ],
+      "non_chemical_notes": [
+        "No pesticide/insecticide dosages, brand names, or spray schedules are provided. Unnecessary broad-spectrum spraying can harm beneficial insects and drive whitefly resistance."
+      ],
+      "regional_note": "TNAU Agritech Portal covers whitefly-transmitted Tomato Leaf Curl Virus (TLCV) in India; note regional begomovirus species and Ty-resistant hybrids vary by state.",
+      "visual_tracking_note": "Important limitation: curling and stunting are structural symptoms, so image discoloration metrics may show minimal change even when infection is severe. Visual metrics do not confirm viral status or biological recovery.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Leaf Curl (Tomato leaf curl virus)",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_6.html",
+          "jurisdiction": "india",
+          "evidence_scope": "symptoms, whitefly vector, protected nursery, barrier crops, yellow sticky traps",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Pests: Whitefly (Bemisia tabaci)",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato/tomato_4.html",
+          "jurisdiction": "india",
+          "evidence_scope": "vector identification and leaf-curl linkage",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Tomato Yellow Leaf Curl / Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/tomato-yellow-leaf-curl/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary symptom profile, clean transplants, resistance, host-free period",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___Tomato_mosaic_virus": {
+      "class_name": "Tomato___Tomato_mosaic_virus",
+      "plant_name": "Tomato",
+      "disease_name": "Tomato Mosaic Virus",
+      "category": "viral",
+      "pathogen_or_agent": "Tomato mosaic virus (ToMV, a Tobamovirus; distinct from Cucumber mosaic virus and closely related to TMV)",
+      "contagious_spread_risk": "high",
+      "escalation_level": "urgent",
+      "summary": "A highly contagious tobamovirus disease with no cure once infected, causing mild mottling, leaf malformation (including fern-like or cool-weather shoestring leaves), and possible fruit necrosis. ToMV and TMV spread mechanically by handling, tools, seed, and debris — distinct from Cucumber mosaic virus (CMV).",
+      "visual_check_notes": [
+        "Look for patchy light-green and dark-green mosaic mottling across leaflets and possible fern-like malformation.",
+        "During cool weather, shoestring-like leaflets may occur (note: UC IPM emphasizes this symptom also occurs with Cucumber mosaic virus).",
+        "Check fruit for necrotic patterns; visual appearance alone cannot distinguish ToMV from TMV, CMV, nutrient issues, or herbicide drift."
+      ],
+      "immediate_inspection": [
+        "Stop touching or pruning neighboring healthy plants immediately after inspecting suspect foliage.",
+        "Check whether symptoms are clustered along a pruning row or handling sequence (a clue for mechanical spread).",
+        "Inspect nearby solanaceous crops and weeds."
+      ],
+      "cultural_practices": [
+        "There is no cure for viral infection inside the plant; management focuses strictly on extreme sanitation to prevent mechanical spread to healthy plants.",
+        "Wash hands thoroughly and sanitize tools, stakes, and clips between plants using recommended sanitation practices.",
+        "Carefully remove and dispose of confirmed infected plants rather than composting them.",
+        "Avoid handling tobacco products near susceptible tomato plants before washing hands (UC IPM lists tobacco products as a source of tobamoviruses)."
+      ],
+      "prevention": [
+        "Use treated or certified clean seed to reduce seedborne inoculum (per UC IPM).",
+        "Select cultivars with genetic resistance to specific tomato-infecting tobamoviruses (ToMV/TMV) where locally available.",
+        "Practice strict hygiene during transplanting, staking, and pruning, and clean trays, reusable stakes, and structures between cycles."
+      ],
+      "escalation_guidance": [
+        "Urgent: ToMV, TMV, and CMV cannot be reliably distinguished from a single leaf photo alone. Submit suspect samples to a local KVK, state agricultural university, or plant diagnostic lab for confirmatory virus testing before removing whole plantings."
+      ],
+      "non_chemical_notes": [
+        "No chemical spray cures viral infections inside plants, and no pesticide dosages or prescriptions are provided."
+      ],
+      "regional_note": "Primary reference is UC IPM's Tobacco Mosaic guideline, which explicitly covers both Tomato mosaic virus (ToMV) and Tobacco mosaic virus (TMV). TNAU's tomato_diseases_12.html page is internally contradictory (its heading and favourable-conditions text cite Cucumber mosaic virus while its causal-organism line names Tomato Mosaic Virus and its spread describes mechanical contact), so do not conflate CMV with ToMV/TMV; confirm the exact virus locally.",
+      "visual_tracking_note": "Mosaic mottling often shows subtle contrast changes under varying lighting, so visual leaf metrics cannot confirm viral identity, progression, or biological recovery.",
+      "sources": [
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Tobacco Mosaic (including Tomato mosaic virus) / Tomato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/tobacco-mosaic/",
+          "jurisdiction": "international",
+          "evidence_scope": "primary ToMV/TMV reference: symptoms, mechanical transmission, tobacco/seed/debris sources, extreme sanitation, genetic resistance",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Tomato Diseases: Mosaic [Note: portal page internally mixes CMV and ToMV]",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/crop_protection/tomato_diseases_12.html",
+          "jurisdiction": "india",
+          "evidence_scope": "secondary Indian reference only — roguing/clean-seed context; page mixes CMV heading with ToMV causal-organism line",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    },
+    "Tomato___healthy": {
+      "class_name": "Tomato___healthy",
+      "plant_name": "Tomato",
+      "disease_name": "Healthy",
+      "category": "healthy",
+      "pathogen_or_agent": null,
+      "contagious_spread_risk": "none",
+      "escalation_level": "routine",
+      "summary": "No disease class was identified on this tomato leaf image. Continue routine monitoring, consistent watering, and preventive hygiene.",
+      "visual_check_notes": [
+        "Periodically inspect lower leaves and leaf undersides for early spots, whiteflies, or fine webbing.",
+        "Check stems and developing fruit for uniform growth without sunken dark patches."
+      ],
+      "immediate_inspection": [
+        "Check soil moisture and canopy airflow around lower leaves.",
+        "Confirm stakes or cages keep foliage lifted clear of wet soil."
+      ],
+      "cultural_practices": [
+        "Water consistently at the root zone to minimize leaf wetness and moisture stress.",
+        "Support indeterminate plants with stakes or cages and prune selectively for airflow.",
+        "Provide balanced nutrition informed by soil testing, avoiding excess nitrogen."
+      ],
+      "prevention": [
+        "Use clean, disease-free seed or transplants and rotate away from tomato, potato, and pepper between seasons.",
+        "Apply mulch around the plant base to reduce soil splash and retain moisture.",
+        "Wash hands and tools periodically during pruning and staking."
+      ],
+      "escalation_guidance": [
+        "No urgent escalation is needed while growth remains vigorous and evenly colored.",
+        "Rescan and consult a local KVK or extension specialist if spots, curling, mottling, stippling, or wilting appear."
+      ],
+      "non_chemical_notes": [
+        "No preventive chemical treatments are prescribed for healthy plants without local disease-risk advisories or expert advice."
+      ],
+      "regional_note": "Tomato sowing seasons, staking systems, and recommended hybrids vary across Indian agro-climatic zones; follow local state agricultural university guidelines.",
+      "visual_tracking_note": "Periodic photos help build a visual baseline for leaf color and canopy appearance, but cannot guarantee absence of latent or soil-borne issues.",
+      "sources": [
+        {
+          "institution": "Tamil Nadu Agricultural University (TNAU) Agritech Portal",
+          "title": "Horticulture :: Vegetables :: Tomato — Cultural Practices",
+          "domain": "agritech.tnau.ac.in",
+          "url": "https://agritech.tnau.ac.in/horticulture/horti_vegetables_tomato_cultural%20practices.html",
+          "jurisdiction": "india",
+          "evidence_scope": "spacing, mulching, weed mats, hand weeding, staking, and lower-branch training",
+          "verified_date": "2026-12-26"
+        },
+        {
+          "institution": "UC Statewide IPM Program (UC IPM)",
+          "title": "Tomato Pest Management Guidelines",
+          "domain": "ipm.ucanr.edu",
+          "url": "https://ipm.ucanr.edu/agriculture/tomato/",
+          "jurisdiction": "international",
+          "evidence_scope": "supplementary integrated monitoring and cultural care",
+          "verified_date": "2026-12-26"
+        }
+      ]
+    }
+  }
+}

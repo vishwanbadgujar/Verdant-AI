@@ -1,0 +1,10 @@
+{
+  "description": "Helps plant owners and growers identify visible plant health issues, get tailored care guidance, and track recovery over time.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
