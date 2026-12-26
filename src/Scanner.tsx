@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   ScanLine,
   Camera,
@@ -13,10 +13,14 @@ import {
   ShieldAlert,
   BookOpen,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useApp, today, go, uid, photo, disclaimer, type Scan } from "./store";
 import {
   ApiError,
+  listPlants,
   predictPlantDisease,
+  startRecoveryJourney,
+  type BackendPlant,
   type CareGuidanceAvailable,
   type CareSource,
   type OodInfo,
@@ -26,6 +30,7 @@ import { Head, Upload, Demo, Badge, Empty } from "./UI";
 import { PlantForm } from "./Plants";
 
 const DEFAULT_SUPPORTED_CROPS = ["Tomato", "Potato", "Bell Pepper"];
+const BACKEND_PLANT_PREFIX = "api:";
 
 const scanningMessages = [
   "Preparing image",
@@ -37,6 +42,319 @@ const scanningMessages = [
 // so Retry on the OOD report route can re-submit the exact uploaded image.
 let lastUploadedFile: File | null = null;
 let lastUploadedPreview = "";
+// Maps transient scan IDs to their exact original uploaded File in tab memory only.
+// Bounded to prevent unbounded memory growth; never reconstructs a File from base64 localStorage.
+export const MAX_CACHED_SCAN_FILES = 5;
+const scanFiles = new Map<string, File>();
+const pendingScanSubmissions = new Set<string>();
+// Preserves idempotency keys across hash-navigation remounts (<Shell key={hash} />).
+// Strictly in-memory (never persisted to localStorage or sessionStorage).
+const MAX_PENDING_INTENTS = 50;
+const pendingSubmissionIntents = new Map<string, string>();
+
+export type ScanSubmissionSnapshot = {
+  pending: boolean;
+  error: JourneySubmissionError | null;
+  succeededJourneyId: string | null;
+};
+
+type ScanSubmissionListener = (snapshot: ScanSubmissionSnapshot) => void;
+
+const DEFAULT_SUBMISSION_SNAPSHOT: ScanSubmissionSnapshot = {
+  pending: false,
+  error: null,
+  succeededJourneyId: null,
+};
+
+export function createScanSubmissionStore(
+  pendingSet: Set<string> = new Set(),
+  maxEntries: number = MAX_PENDING_INTENTS,
+) {
+  const states = new Map<string, ScanSubmissionSnapshot>();
+  const listeners = new Map<string, Set<ScanSubmissionListener>>();
+
+  function getSnapshot(scanId: string): ScanSubmissionSnapshot {
+    return states.get(scanId) ?? DEFAULT_SUBMISSION_SNAPSHOT;
+  }
+
+  function emit(scanId: string, snapshot: ScanSubmissionSnapshot): void {
+    if (states.has(scanId)) states.delete(scanId);
+    states.set(scanId, snapshot);
+    if (states.size > maxEntries) {
+      for (const key of states.keys()) {
+        if (states.size <= maxEntries) break;
+        if (pendingSet.has(key) || key === scanId) continue;
+        states.delete(key);
+      }
+    }
+    if (snapshot.pending) {
+      pendingSet.add(scanId);
+    } else {
+      pendingSet.delete(scanId);
+    }
+    const active = listeners.get(scanId);
+    if (active) {
+      for (const listener of active) {
+        listener(snapshot);
+      }
+    }
+  }
+
+  function subscribe(scanId: string, listener: ScanSubmissionListener): () => void {
+    let active = listeners.get(scanId);
+    if (!active) {
+      active = new Set();
+      listeners.set(scanId, active);
+    }
+    active.add(listener);
+    listener(getSnapshot(scanId));
+    return () => {
+      const current = listeners.get(scanId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) listeners.delete(scanId);
+    };
+  }
+
+  function begin(scanId: string): boolean {
+    if (pendingSet.has(scanId)) return false;
+    emit(scanId, { pending: true, error: null, succeededJourneyId: null });
+    return true;
+  }
+
+  function succeed(scanId: string, journeyId: string): void {
+    emit(scanId, { pending: false, error: null, succeededJourneyId: journeyId });
+  }
+
+  function fail(scanId: string, error: JourneySubmissionError): void {
+    emit(scanId, { pending: false, error, succeededJourneyId: null });
+  }
+
+  function clearError(scanId: string): void {
+    if (pendingSet.has(scanId)) return;
+    const current = getSnapshot(scanId);
+    if (current.error !== null) {
+      emit(scanId, { ...current, error: null });
+    }
+  }
+
+  return {
+    getSnapshot,
+    subscribe,
+    begin,
+    succeed,
+    fail,
+    clearError,
+    isPending: (scanId: string) => pendingSet.has(scanId),
+    listenerCount: (scanId: string) => listeners.get(scanId)?.size ?? 0,
+  };
+}
+
+const scanSubmissionStore = createScanSubmissionStore(pendingScanSubmissions);
+
+export function cacheScanFile(
+  scanId: string,
+  file: File,
+  cache: Map<string, File> = scanFiles,
+  pending: Set<string> = pendingScanSubmissions,
+  maxEntries: number = MAX_CACHED_SCAN_FILES,
+): void {
+  if (cache.has(scanId)) {
+    cache.delete(scanId);
+  }
+  cache.set(scanId, file);
+  if (cache.size <= maxEntries) return;
+  for (const key of cache.keys()) {
+    if (cache.size <= maxEntries) break;
+    if (pending.has(key) || key === scanId) continue;
+    cache.delete(key);
+  }
+}
+
+export function deleteScanFile(
+  scanId: string,
+  cache: Map<string, File> = scanFiles,
+  pending: Set<string> = pendingScanSubmissions,
+): boolean {
+  if (pending.has(scanId)) return false;
+  return cache.delete(scanId);
+}
+
+export type RecoveryEligibilityReason =
+  | "legacy_scan"
+  | "out_of_distribution"
+  | "ood_unavailable"
+  | "diagnosis_unavailable"
+  | "uncertain_prediction"
+  | "healthy_prediction"
+  | "missing_file";
+
+export type RecoveryEligibility =
+  | { eligible: true; reason: null }
+  | { eligible: false; reason: RecoveryEligibilityReason };
+
+export type JourneySubmissionError = {
+  kind:
+    | "idempotency_conflict"
+    | "duplicate_or_conflict"
+    | "validation_or_eligibility"
+    | "unavailable"
+    | "network_or_unknown";
+  title: string;
+  message: string;
+  status?: number;
+  retryable: boolean;
+  resetIdempotencyKey: boolean;
+};
+
+export function getRecoveryBaselineEligibility(
+  scan: Scan,
+  originalFile: File | null,
+): RecoveryEligibility {
+  if (!scan.isRealPrediction) {
+    return { eligible: false, reason: "legacy_scan" };
+  }
+  if (isOodScan(scan)) {
+    return { eligible: false, reason: "out_of_distribution" };
+  }
+  if (
+    scan.ood?.available !== true ||
+    scan.ood?.status !== "in_distribution" ||
+    scan.ood?.is_ood !== false
+  ) {
+    return { eligible: false, reason: "ood_unavailable" };
+  }
+  if (scan.diagnosisAvailable !== true) {
+    return { eligible: false, reason: "diagnosis_unavailable" };
+  }
+  if (
+    scan.predictionStatus !== "above_threshold" ||
+    scan.uncertainty?.is_uncertain !== false ||
+    scan.uncertainty?.status !== "above_threshold"
+  ) {
+    return { eligible: false, reason: "uncertain_prediction" };
+  }
+  const predictedClass = (scan.predictedClass || "").trim().toLowerCase();
+  if (!predictedClass) {
+    return { eligible: false, reason: "diagnosis_unavailable" };
+  }
+  if (scan.isHealthy === true || predictedClass.endsWith("___healthy")) {
+    return { eligible: false, reason: "healthy_prediction" };
+  }
+  if (scan.isHealthy !== false) {
+    return { eligible: false, reason: "diagnosis_unavailable" };
+  }
+  if (!(originalFile instanceof File) || originalFile.size <= 0) {
+    return { eligible: false, reason: "missing_file" };
+  }
+  return { eligible: true, reason: null };
+}
+
+export function buildSubmissionIntentSignature(
+  scanId: string,
+  plantId: string,
+  note: string,
+): string {
+  return JSON.stringify([scanId, plantId.trim(), note.trim()]);
+}
+
+export function getOrCreateSubmissionIntentKey(
+  signature: string,
+  intents: Map<string, string> = pendingSubmissionIntents,
+  generateKey: () => string = () => crypto.randomUUID(),
+  maxEntries: number = MAX_PENDING_INTENTS,
+): string {
+  const existing = intents.get(signature);
+  if (existing) return existing;
+  const key = generateKey();
+  intents.set(signature, key);
+  if (intents.size > maxEntries) {
+    const oldest = intents.keys().next().value;
+    if (oldest !== undefined && oldest !== signature) intents.delete(oldest);
+  }
+  return key;
+}
+
+export function clearSubmissionIntentKey(
+  signature: string,
+  intents: Map<string, string> = pendingSubmissionIntents,
+): void {
+  intents.delete(signature);
+}
+
+export function classifyStartJourneyError(err: unknown): JourneySubmissionError {
+  if (err instanceof ApiError) {
+    if (err.status === 409) {
+      if (/idempotency/i.test(err.message)) {
+        return {
+          kind: "idempotency_conflict",
+          title: "Idempotency conflict",
+          message: err.message,
+          status: 409,
+          retryable: true,
+          resetIdempotencyKey: true,
+        };
+      }
+      return {
+        kind: "duplicate_or_conflict",
+        title: "Duplicate image or conflict",
+        message: err.message,
+        status: 409,
+        retryable: false,
+        resetIdempotencyKey: false,
+      };
+    }
+    if (err.status === 422) {
+      return {
+        kind: "validation_or_eligibility",
+        title: "Image or baseline rejected",
+        message: err.message,
+        status: 422,
+        retryable: false,
+        resetIdempotencyKey: true,
+      };
+    }
+    if (err.status === 400) {
+      return {
+        kind: "validation_or_eligibility",
+        title: "Invalid recovery request",
+        message: err.message,
+        status: 400,
+        retryable: false,
+        resetIdempotencyKey: true,
+      };
+    }
+    if (err.status === 503) {
+      return {
+        kind: "unavailable",
+        title: "Recovery service unavailable",
+        message: err.message,
+        status: 503,
+        retryable: true,
+        resetIdempotencyKey: false,
+      };
+    }
+    return {
+      kind: "network_or_unknown",
+      title: "Could not start recovery journey",
+      message: err.message,
+      status: err.status,
+      retryable: true,
+      resetIdempotencyKey: false,
+    };
+  }
+  return {
+    kind: "network_or_unknown",
+    title: "Could not start recovery journey",
+    message: "Unexpected error while creating the recovery journey. Please try again.",
+    retryable: true,
+    resetIdempotencyKey: false,
+  };
+}
+
+function getBackendPlantId(value: string): string {
+  return value.startsWith(BACKEND_PLANT_PREFIX) ? value.slice(BACKEND_PLANT_PREFIX.length) : "";
+}
 
 export function isOodResponse(result: PredictionResponse): boolean {
   return (
@@ -518,6 +836,8 @@ function OodRejectedCard({
 export default function Scanner() {
   const { db, id, route, setDraft, draft } = useApp(),
     [pid, select] = useState(id),
+    [backendPlants, setBackendPlants] = useState<BackendPlant[]>([]),
+    [backendPlantsError, setBackendPlantsError] = useState<string | null>(null),
     [image, set] = useState(""),
     [selectedFile, setSelectedFile] = useState<File | null>(null),
     [fileName, setFileName] = useState(""),
@@ -525,7 +845,29 @@ export default function Scanner() {
     [msgIdx, setMsgIdx] = useState(0),
     [error, setError] = useState<{ message: string; status?: number } | null>(null),
     [drag, over] = useState(false);
-  const plant = db.plants.find((p) => p.id === pid);
+  const selectedBackendId = getBackendPlantId(pid);
+  const backendPlant = selectedBackendId
+    ? backendPlants.find((p) => p.id === selectedBackendId)
+    : undefined;
+  const plant = selectedBackendId ? undefined : db.plants.find((p) => p.id === pid);
+
+  useEffect(() => {
+    if (route === "report") return;
+    const ctrl = new AbortController();
+    setBackendPlantsError(null);
+    listPlants({}, undefined, ctrl.signal)
+      .then((res) => setBackendPlants(res.plants))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setBackendPlants([]);
+        setBackendPlantsError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load saved backend plants.",
+        );
+      });
+    return () => ctrl.abort();
+  }, [route]);
 
   useEffect(() => {
     if (!analyzing) return;
@@ -582,15 +924,17 @@ export default function Scanner() {
     setAnalyzing(true);
     try {
       const result = await predictPlantDisease(selectedFile);
+      const scanId = "VA-" + uid();
       const scan = buildScanFromResponse(result, {
-        id: "VA-" + uid(),
-        pid: plant?.id || "",
-        plantNameFallback: plant?.name,
+        id: scanId,
+        pid: selectedBackendId ? pid : plant?.id || "",
+        plantNameFallback: backendPlant?.name || plant?.name,
         image,
         date: today(),
       });
       lastUploadedFile = selectedFile;
       lastUploadedPreview = image;
+      cacheScanFile(scanId, selectedFile);
       // OOD results stay in transient draft memory only (never saved to db.scans/plants/journeys).
       setDraft(scan);
       setAnalyzing(false);
@@ -692,12 +1036,41 @@ export default function Scanner() {
               Plant
               <select value={pid} onChange={(e) => select(e.target.value)}>
                 <option value="">Unlinked scan (identify plant)</option>
-                {db.plants.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                {backendPlants.length > 0 && (
+                  <optgroup label="Saved plants (backend)">
+                    {backendPlants.map((p) => (
+                      <option
+                        key={`${BACKEND_PLANT_PREFIX}${p.id}`}
+                        value={`${BACKEND_PLANT_PREFIX}${p.id}`}
+                      >
+                        {p.name}
+                        {p.species ? ` · ${p.species}` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {db.plants.length > 0 && (
+                  <optgroup label="Demo / local plants">
+                    {db.plants.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (demo/local)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {backendPlantsError && (
+                <small role="status">
+                  Backend plants unavailable ({backendPlantsError}). You can still scan and link a
+                  saved backend plant later if eligible.
+                </small>
+              )}
+              {plant && (
+                <small>
+                  Demo/local plant selected. Persistent recovery tracking requires a real backend
+                  plant profile.
+                </small>
+              )}
             </label>
             {image ? (
               <div className="row wrap">
@@ -733,9 +1106,28 @@ function Report({ scan: s }: { scan: Scan }) {
     [add, open] = useState(false),
     [retrying, setRetrying] = useState(false),
     [retryError, setRetryError] = useState<string | null>(null),
+    [backendPlants, setBackendPlants] = useState<BackendPlant[]>([]),
+    [plantsLoading, setPlantsLoading] = useState(false),
+    [plantsError, setPlantsError] = useState<string | null>(null),
+    [plantsReloadKey, setPlantsReloadKey] = useState(0),
+    [selectedBackendPlantId, setSelectedBackendPlantId] = useState(() =>
+      getBackendPlantId(s.pid),
+    ),
+    [journeyNote, setJourneyNote] = useState(""),
+    [startingJourney, setStartingJourney] = useState(
+      () => scanSubmissionStore.getSnapshot(s.id).pending,
+    ),
+    [journeyError, setJourneyError] = useState<JourneySubmissionError | null>(
+      () => scanSubmissionStore.getSnapshot(s.id).error,
+    ),
+    submittingRef = useRef(false),
     saved = db.scans.some((x) => x.id === s.id),
-    plant = db.plants.find((p) => p.id === s.pid),
-    existing = s.pid ? db.journeys.find((j) => j.pid === s.pid && !j.done) : undefined,
+    linkedBackendPlantId = getBackendPlantId(s.pid),
+    plant = linkedBackendPlantId ? undefined : db.plants.find((p) => p.id === s.pid),
+    existing =
+      !s.isRealPrediction && s.pid
+        ? db.journeys.find((j) => j.pid === s.pid && !j.done)
+        : undefined,
     isReal = Boolean(s.isRealPrediction),
     // OOD ALWAYS takes strict rendering priority over uncertain and normal diagnosis states.
     isOod = isOodScan(s),
@@ -749,9 +1141,49 @@ function Report({ scan: s }: { scan: Scan }) {
       isReal &&
       !isOod &&
       (s.predictionStatus === "uncertain" || Boolean(s.uncertainty?.is_uncertain)),
+    originalFile = scanFiles.get(s.id) ?? null,
+    recoveryEligibility = getRecoveryBaselineEligibility(s, originalFile),
     healthy = s.score >= 80,
     blight = s.condition === "Early Blight",
     spot = blight || s.condition === "Leaf spot";
+
+  useEffect(() => {
+    if (!recoveryEligibility.eligible) return;
+    const ctrl = new AbortController();
+    setPlantsLoading(true);
+    setPlantsError(null);
+    listPlants({}, undefined, ctrl.signal)
+      .then((res) => {
+        setBackendPlants(res.plants);
+        setPlantsLoading(false);
+        setSelectedBackendPlantId((current) =>
+          current && res.plants.some((p) => p.id === current) ? current : "",
+        );
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setPlantsLoading(false);
+        setBackendPlants([]);
+        setPlantsError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load saved backend plants.",
+        );
+      });
+    return () => ctrl.abort();
+  }, [recoveryEligibility.eligible, plantsReloadKey]);
+
+  useEffect(() => {
+    let navigated = false;
+    return scanSubmissionStore.subscribe(s.id, (snapshot) => {
+      setStartingJourney(snapshot.pending);
+      setJourneyError(snapshot.error);
+      if (snapshot.succeededJourneyId && !navigated) {
+        navigated = true;
+        go("journey/api:" + snapshot.succeededJourneyId);
+      }
+    });
+  }, [s.id]);
 
   async function retryOodScan() {
     if (!lastUploadedFile) {
@@ -762,12 +1194,14 @@ function Report({ scan: s }: { scan: Scan }) {
     setRetrying(true);
     try {
       const result = await predictPlantDisease(lastUploadedFile);
+      const nextId = "VA-" + uid();
       const nextScan = buildScanFromResponse(result, {
-        id: "VA-" + uid(),
+        id: nextId,
         pid: "",
         image: lastUploadedPreview || s.image,
         date: today(),
       });
+      cacheScanFile(nextId, lastUploadedFile);
       setDraft(nextScan);
       setRetrying(false);
       go("report/" + nextScan.id);
@@ -778,6 +1212,58 @@ function Report({ scan: s }: { scan: Scan }) {
           ? err.message
           : "Unexpected error while retrying the image. Please try again.",
       );
+    }
+  }
+
+  async function handleStartRecovery() {
+    if (submittingRef.current || scanSubmissionStore.isPending(s.id)) return;
+    if (!recoveryEligibility.eligible || !originalFile) return;
+    const trimmedPlantId = selectedBackendPlantId.trim();
+    if (!trimmedPlantId) {
+      setJourneyError({
+        kind: "validation_or_eligibility",
+        title: "Plant profile required",
+        message:
+          "Select or create a real backend plant profile before starting a persistent recovery journey.",
+        retryable: false,
+        resetIdempotencyKey: false,
+      });
+      return;
+    }
+
+    const signature = buildSubmissionIntentSignature(s.id, trimmedPlantId, journeyNote);
+    const idempotencyKey = getOrCreateSubmissionIntentKey(signature);
+
+    if (!scanSubmissionStore.begin(s.id)) return;
+    submittingRef.current = true;
+
+    try {
+      const result = await startRecoveryJourney({
+        file: originalFile,
+        plantId: trimmedPlantId,
+        note: journeyNote.trim(),
+        idempotencyKey,
+      });
+      clearSubmissionIntentKey(signature);
+      const journeyId = result.data.journey.id;
+      scanSubmissionStore.succeed(s.id, journeyId);
+      deleteScanFile(s.id);
+      if (result.replayed) {
+        toast.info("Existing recovery journey opened (replayed request).");
+      } else {
+        toast.success("Recovery journey created.");
+      }
+      if (location.hash === "#report/" + s.id) {
+        go("journey/api:" + journeyId);
+      }
+    } catch (err) {
+      const classified = classifyStartJourneyError(err);
+      if (classified.resetIdempotencyKey) {
+        clearSubmissionIntentKey(signature);
+      }
+      scanSubmissionStore.fail(s.id, classified);
+    } finally {
+      submittingRef.current = false;
     }
   }
 
@@ -804,6 +1290,7 @@ function Report({ scan: s }: { scan: Scan }) {
           onReset={() => {
             lastUploadedFile = null;
             lastUploadedPreview = "";
+            deleteScanFile(s.id);
             go("scanner");
           }}
         />
@@ -811,16 +1298,8 @@ function Report({ scan: s }: { scan: Scan }) {
     );
   }
 
-  function save(track = false) {
+  function save() {
     if (isOod) return;
-    const j = {
-      id: uid(),
-      pid: s.pid,
-      name: s.name,
-      condition: s.condition,
-      done: false,
-      entries: [{ date: s.date, image: s.image, score: s.score, note: "Initial scan" }],
-    };
     update(
       {
         scans: saved ? db.scans : [s, ...db.scans],
@@ -830,12 +1309,10 @@ function Report({ scan: s }: { scan: Scan }) {
           // backend inference returns classification confidence, not severity.
           return isReal ? { ...p, scanned: s.date } : { ...p, score: s.score, scanned: s.date };
         }),
-        journeys: !track || existing ? db.journeys : [j, ...db.journeys],
         read: false,
       },
-      track ? "Recovery journey opened" : "Scan saved",
+      "Scan saved",
     );
-    if (track) go("journey/" + (existing || j).id);
   }
 
   return (
@@ -979,16 +1456,149 @@ function Report({ scan: s }: { scan: Scan }) {
               </button>
             </>
           )}
-          {!plant && (
-            <button className="btn secondary" onClick={() => open(true)}>
-              <Plus />
-              Add plant to My Plants
-            </button>
+          {!plant && !linkedBackendPlantId && (
+            <div className="stack" style={{ gap: 4 }}>
+              <button className="btn secondary" onClick={() => open(true)}>
+                <Plus />
+                Add plant to My Plants (local only)
+              </button>
+              <small>
+                Creates a local demo record in this browser only — does not create a backend plant
+                profile for recovery tracking.
+              </small>
+            </div>
           )}
-          <button className="btn" onClick={() => save(true)}>
-            <HeartPulse />
-            {existing ? "View recovery journey" : "Start recovery tracking"}
-          </button>
+          {recoveryEligibility.eligible ? (
+            <div className="inset stack" style={{ gap: 10 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <HeartPulse size={17} />
+                <h3>Start persistent recovery tracking</h3>
+              </div>
+              {plant && (
+                <small role="status">
+                  {plant.name} is a demo/local plant. Select a real backend plant profile below
+                  before starting recovery.
+                </small>
+              )}
+              <label>
+                Backend plant profile
+                <select
+                  value={selectedBackendPlantId}
+                  disabled={plantsLoading || startingJourney}
+                  onChange={(e) => {
+                    setSelectedBackendPlantId(e.target.value);
+                    scanSubmissionStore.clearError(s.id);
+                    setJourneyError(null);
+                  }}
+                >
+                  <option value="">
+                    {plantsLoading
+                      ? "Loading saved backend plants…"
+                      : "Select a saved backend plant"}
+                  </option>
+                  {backendPlants.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.species ? ` · ${p.species}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {plantsError && (
+                <div className="notice row" role="alert">
+                  <TriangleAlert size={16} />
+                  <div className="stack" style={{ gap: 4 }}>
+                    <span>Could not load backend plants: {plantsError}</span>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => setPlantsReloadKey((k) => k + 1)}
+                    >
+                      <RotateCcw size={14} />
+                      Retry loading plants
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!plantsLoading && !plantsError && !selectedBackendPlantId && (
+                <small role="status">
+                  {backendPlants.length === 0
+                    ? "No real backend plant profiles exist yet. Create a plant profile in the backend before starting recovery."
+                    : "A real backend plant profile must be selected or created before starting recovery."}
+                </small>
+              )}
+              <label>
+                Baseline note (optional)
+                <input
+                  type="text"
+                  placeholder="Optional observation about the affected leaf"
+                  value={journeyNote}
+                  disabled={startingJourney}
+                  onChange={(e) => {
+                    setJourneyNote(e.target.value);
+                    scanSubmissionStore.clearError(s.id);
+                    setJourneyError(null);
+                  }}
+                />
+              </label>
+              {journeyError && (
+                <div className="notice row" role="alert">
+                  <TriangleAlert size={16} />
+                  <div className="stack" style={{ gap: 4 }}>
+                    <strong>
+                      {journeyError.title}
+                      {journeyError.status ? ` (HTTP ${journeyError.status})` : ""}
+                    </strong>
+                    <span>{journeyError.message}</span>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn"
+                disabled={
+                  startingJourney ||
+                  plantsLoading ||
+                  Boolean(plantsError) ||
+                  !selectedBackendPlantId
+                }
+                onClick={handleStartRecovery}
+              >
+                <HeartPulse />
+                {startingJourney
+                  ? "Starting recovery journey…"
+                  : journeyError?.retryable
+                    ? "Retry starting recovery"
+                    : "Start recovery tracking"}
+              </button>
+            </div>
+          ) : existing ? (
+            <a className="btn" href={"#journey/" + existing.id}>
+              <HeartPulse />
+              View recovery journey
+            </a>
+          ) : (
+            <div className="inset stack" style={{ gap: 6 }} role="status">
+              <small>
+                {recoveryEligibility.reason === "missing_file"
+                  ? "Original uploaded image file is no longer available in this tab. Upload the photo again in the AI Scanner to start a persistent recovery journey."
+                  : recoveryEligibility.reason === "healthy_prediction"
+                    ? "Healthy predictions cannot start a disease-specific recovery journey."
+                    : recoveryEligibility.reason === "uncertain_prediction"
+                      ? "Recovery tracking is unavailable for uncertain predictions. Retake a clear, well-lit leaf photo and scan again."
+                      : recoveryEligibility.reason === "ood_unavailable"
+                        ? "Recovery tracking is unavailable because unsupported-plant (OOD) screening did not run for this scan."
+                        : recoveryEligibility.reason === "legacy_scan"
+                          ? "Demo/legacy scans cannot start a real persistent recovery journey. Run a new scan in the AI Scanner."
+                          : "Recovery tracking is unavailable because a complete supported diagnosis is missing."}
+              </small>
+              {recoveryEligibility.reason === "missing_file" && (
+                <a className="link" href="#scanner">
+                  Upload photo again
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </div>
       {!isReal && spot && s.image === "/leaf0.webp" && (

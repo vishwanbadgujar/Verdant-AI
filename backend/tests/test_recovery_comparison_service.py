@@ -7,9 +7,14 @@ PlantVillage images, held-out test data, model weights, CUDA, or network access.
 from __future__ import annotations
 
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 import sys
 import unittest
+
+import cv2
+import numpy as np
+from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -21,9 +26,46 @@ from app.services.recovery_comparison_service import (  # noqa: E402
     COMPARISON_METHOD_VERSION,
     ComparisonConfig,
     ObservationMetadata,
+    assess_leaf_view_continuity,
     compare_visual_observations,
 )
 from app.services.visual_metrics_service import METHOD_VERSION, VisualMetricsResult  # noqa: E402
+
+
+def _synthetic_leaf_png(
+    axes: tuple[int, int] = (70, 55),
+    *,
+    angle: float = 0.0,
+    brightness_scale: float = 1.0,
+    offset: tuple[int, int] = (0, 0),
+    size: int = 240,
+) -> bytes:
+    """Create a deterministic textured synthetic leaf PNG for continuity testing."""
+    rng = np.random.default_rng(42)
+    img = np.full((size, size, 3), 220, dtype=np.uint8)
+    mask = np.zeros((size, size), dtype=np.uint8)
+    center = (size // 2 + offset[0], size // 2 + offset[1])
+    cv2.ellipse(mask, center, axes, angle, 0, 360, 255, -1)
+    # Add natural-like texture/venation so conservative segmentation accepts the leaf.
+    noise = rng.integers(-22, 23, size=(size, size), dtype=np.int16)
+    g = np.clip(145 + noise, 60, 230).astype(np.uint8)
+    r = np.clip(55 + noise // 2, 20, 140).astype(np.uint8)
+    b = np.clip(60 + noise // 2, 20, 140).astype(np.uint8)
+    leaf_rgb = np.stack([r, g, b], axis=-1)
+    # Add simple central vein.
+    cv2.line(
+        leaf_rgb,
+        (center[0] - axes[0] + 8, center[1]),
+        (center[0] + axes[0] - 8, center[1]),
+        (95, 185, 90),
+        3,
+    )
+    img[mask > 0] = leaf_rgb[mask > 0]
+    if brightness_scale != 1.0:
+        img = np.clip(img.astype(np.float32) * brightness_scale, 0, 255).astype(np.uint8)
+    buf = BytesIO()
+    Image.fromarray(img).save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _metrics(**overrides) -> VisualMetricsResult:
@@ -55,6 +97,7 @@ def _eligible_meta(**overrides) -> ObservationMetadata:
         ood_status="in_distribution",
         is_ood=False,
         is_uncertain=False,
+        leaf_continuity="user_confirmed_same_leaf",
     )
     return replace(base, **overrides)
 
@@ -81,6 +124,8 @@ class TestRecoveryComparisonEngine(unittest.TestCase):
         )
         self.assertEqual(res.status, "visual_improvement_observed")
         self.assertTrue(res.comparability["comparable"])
+        self.assertFalse(res.continuity["identity_proven"])
+        self.assertIn("leaf_continuity_not_proven_by_cv", res.warnings)
         self.assertEqual(res.deltas["discolored_area_pct"], -6.0)
         self.assertEqual(res.deltas["green_tissue_ratio"], 0.08)
         self.assertEqual(res.deltas["lesion_region_count"], -4)
@@ -105,7 +150,9 @@ class TestRecoveryComparisonEngine(unittest.TestCase):
         # Discolored% dropped strongly, but green ratio ALSO dropped -> contradiction.
         b = _metrics(discolored_area_pct=15.0, green_tissue_ratio=0.80)
         f = _metrics(discolored_area_pct=8.0, green_tissue_ratio=0.75)
-        res = compare_visual_observations(b, f)
+        res = compare_visual_observations(
+            b, f, baseline_meta=_eligible_meta(), followup_meta=_eligible_meta()
+        )
         self.assertEqual(res.status, "inconclusive")
         self.assertIn("contradictory_visual_metrics", res.warnings)
 
@@ -113,13 +160,17 @@ class TestRecoveryComparisonEngine(unittest.TestCase):
         b = _metrics(discolored_area_pct=10.0, green_tissue_ratio=0.85)
         # Within deadbands (|d_disc| < 2.0, |d_green| < 0.03).
         f_small = _metrics(discolored_area_pct=8.5, green_tissue_ratio=0.87)
-        res_small = compare_visual_observations(b, f_small)
+        res_small = compare_visual_observations(
+            b, f_small, baseline_meta=_eligible_meta(), followup_meta=_eligible_meta()
+        )
         self.assertEqual(res_small.status, "inconclusive")
         self.assertIn("change_within_provisional_deadband", res_small.warnings)
 
         # Only discolored_area_pct exceeds deadband; green_tissue_ratio stays inside deadband.
         f_one = _metrics(discolored_area_pct=6.0, green_tissue_ratio=0.86)
-        res_one = compare_visual_observations(b, f_one)
+        res_one = compare_visual_observations(
+            b, f_one, baseline_meta=_eligible_meta(), followup_meta=_eligible_meta()
+        )
         self.assertEqual(res_one.status, "inconclusive")
         self.assertIn("insufficient_dual_metric_agreement", res_one.warnings)
 
@@ -287,6 +338,115 @@ class TestRecoveryComparisonEngine(unittest.TestCase):
             ComparisonConfig(max_blur_ratio=1.0)
         with self.assertRaises(ValueError):
             ComparisonConfig(green_ratio_deadband=1.5)
+        with self.assertRaises(ValueError):
+            ComparisonConfig(max_continuity_aspect_ratio_diff=1.0)
+        with self.assertRaises(ValueError):
+            ComparisonConfig(max_continuity_solidity_diff=1.5)
+        with self.assertRaises(ValueError):
+            ComparisonConfig(max_continuity_hu_distance=0.0)
+
+    def test_different_leaves_same_crop_unverified_and_shape_mismatch(self) -> None:
+        b = _metrics(discolored_area_pct=18.0, green_tissue_ratio=0.76, lesion_region_count=9)
+        f = _metrics(discolored_area_pct=6.0, green_tissue_ratio=0.91, lesion_region_count=2)
+
+        # Unverified continuity (omitted/default None) fails closed even with improving metrics.
+        res_unverified = compare_visual_observations(
+            b,
+            f,
+            baseline_meta=_eligible_meta(leaf_continuity=None),
+            followup_meta=_eligible_meta(leaf_continuity=None),
+        )
+        self.assertEqual(res_unverified.status, "inconclusive")
+        self.assertFalse(res_unverified.comparability["checks"]["leaf_continuity_confirmed"])
+        self.assertIn("leaf_continuity_unverified", res_unverified.warnings)
+        self.assertFalse(res_unverified.continuity["identity_proven"])
+
+        # Explicit different leaf reported by user.
+        res_diff_reported = compare_visual_observations(
+            b,
+            f,
+            baseline_meta=_eligible_meta(),
+            followup_meta=_eligible_meta(leaf_continuity="different_leaf_or_view"),
+        )
+        self.assertEqual(res_diff_reported.status, "inconclusive")
+        self.assertIn("different_leaf_or_view_reported", res_diff_reported.warnings)
+
+        # Two clearly different tomato leaf silhouettes (round vs elongated narrow leaf).
+        round_leaf = _synthetic_leaf_png(axes=(65, 62))
+        narrow_leaf = _synthetic_leaf_png(axes=(95, 32))
+        check = assess_leaf_view_continuity(round_leaf, narrow_leaf)
+        self.assertTrue(check["available"])
+        self.assertEqual(check["status"], "likely_different_view")
+        self.assertFalse(check["identity_proven"])
+        self.assertIn("aspect_ratio_mismatch", check["mismatch_reasons"])
+
+        # Even if user confirms same leaf, strong view mismatch forces inconclusive.
+        res_mismatch = compare_visual_observations(
+            b,
+            f,
+            baseline_meta=_eligible_meta(),
+            followup_meta=_eligible_meta(leaf_continuity="user_confirmed_same_leaf"),
+            continuity_check=check,
+        )
+        self.assertEqual(res_mismatch.status, "inconclusive")
+        self.assertFalse(res_mismatch.comparability["checks"]["no_major_view_mismatch"])
+        self.assertIn("possible_different_leaf_or_view", res_mismatch.warnings)
+        self.assertFalse(res_mismatch.continuity["identity_proven"])
+
+    def test_same_image_and_same_leaf_different_lighting(self) -> None:
+        leaf_normal = _synthetic_leaf_png(axes=(72, 52), brightness_scale=1.0)
+        check_same = assess_leaf_view_continuity(leaf_normal, leaf_normal)
+        self.assertTrue(check_same["available"])
+        self.assertEqual(check_same["status"], "no_major_mismatch_detected")
+        self.assertFalse(check_same["identity_proven"])
+
+        # Same leaf under noticeably darker lighting + slight shift/rotation.
+        leaf_relit = _synthetic_leaf_png(
+            axes=(72, 52),
+            angle=12.0,
+            brightness_scale=0.68,
+            offset=(8, -6),
+        )
+        check_relit = assess_leaf_view_continuity(leaf_normal, leaf_relit)
+        self.assertTrue(check_relit["available"])
+        self.assertEqual(check_relit["status"], "no_major_mismatch_detected")
+        self.assertFalse(check_relit["identity_proven"])
+
+        # Valid user-confirmed same-leaf comparison with compatible metrics still works.
+        b = _metrics(discolored_area_pct=15.0, green_tissue_ratio=0.80, mean_brightness=125.0)
+        f = _metrics(discolored_area_pct=9.0, green_tissue_ratio=0.88, mean_brightness=105.0)
+        res = compare_visual_observations(
+            b,
+            f,
+            baseline_meta=_eligible_meta(),
+            followup_meta=_eligible_meta(leaf_continuity="user_confirmed_same_leaf"),
+            continuity_check=check_relit,
+        )
+        self.assertEqual(res.status, "visual_improvement_observed")
+        self.assertTrue(res.comparability["checks"]["no_major_view_mismatch"])
+        self.assertFalse(res.continuity["identity_proven"])
+
+    def test_uncertain_or_unavailable_continuity_check_warns(self) -> None:
+        leaf = _synthetic_leaf_png(axes=(70, 52))
+        flat_buf = BytesIO()
+        Image.new("RGB", (240, 240), color=(210, 210, 210)).save(flat_buf, format="PNG")
+        check_unavail = assess_leaf_view_continuity(leaf, flat_buf.getvalue())
+        self.assertFalse(check_unavail["available"])
+        self.assertEqual(check_unavail["status"], "unavailable")
+        self.assertFalse(check_unavail["identity_proven"])
+
+        b = _metrics(discolored_area_pct=15.0, green_tissue_ratio=0.80)
+        f = _metrics(discolored_area_pct=9.0, green_tissue_ratio=0.88)
+        res = compare_visual_observations(
+            b,
+            f,
+            baseline_meta=_eligible_meta(),
+            followup_meta=_eligible_meta(leaf_continuity="user_confirmed_same_leaf"),
+            continuity_check=check_unavail,
+        )
+        self.assertIsNone(res.comparability["checks"]["no_major_view_mismatch"])
+        self.assertIn("continuity_check_unavailable", res.warnings)
+        self.assertFalse(res.continuity["identity_proven"])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ comparison, atomic local-disk image storage, and SQLite persistence.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -28,7 +29,10 @@ from app.services.inference_service import (
     PlantDiseaseInferenceService,
 )
 from app.services.recovery_comparison_service import (
+    CONTINUITY_METHOD_VERSION,
+    CONTINUITY_NOTE,
     ObservationMetadata,
+    assess_leaf_view_continuity,
     compare_visual_observations,
 )
 from app.services.recovery_repository import (
@@ -85,6 +89,7 @@ def _canonical_request_sha256(
     image_sha256: str,
     note: str,
     captured_at: str | None,
+    same_leaf_confirmed: bool | None = None,
 ) -> str:
     payload = json.dumps(
         {
@@ -93,6 +98,7 @@ def _canonical_request_sha256(
             "image_sha256": image_sha256,
             "note": note.strip(),
             "captured_at": captured_at or "",
+            "same_leaf_confirmed": same_leaf_confirmed,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -411,6 +417,33 @@ class RecoveryService:
             self.storage.delete_image(stored.rel_path)
         return payload, replayed
 
+    def _read_scan_bytes_safe(self, scan_id: str, *, owner_id: str) -> bytes | None:
+        try:
+            rel_path, _ = self.repository.get_scan_image_record(scan_id, owner_id=owner_id)
+            return self.storage.read_image(rel_path)
+        except Exception:
+            return None
+
+    def _run_continuity_check(
+        self,
+        reference_scan_id: str,
+        followup_bytes: bytes,
+        *,
+        owner_id: str,
+    ) -> dict[str, Any]:
+        ref_bytes = self._read_scan_bytes_safe(reference_scan_id, owner_id=owner_id)
+        if ref_bytes is None:
+            return {
+                "available": False,
+                "status": "unavailable",
+                "identity_proven": False,
+                "reason": "reference_image_unreadable",
+                "metrics": None,
+                "method_version": CONTINUITY_METHOD_VERSION,
+                "note": CONTINUITY_NOTE,
+            }
+        return assess_leaf_view_continuity(ref_bytes, followup_bytes)
+
     def add_followup(
         self,
         *,
@@ -421,6 +454,7 @@ class RecoveryService:
         kb_service: CareKnowledgeService | None,
         note: str = "",
         captured_at: str | None = None,
+        same_leaf_confirmed: bool | None = None,
         idempotency_key: str | None = None,
         owner_id: str = DEFAULT_OWNER_ID,
     ) -> tuple[dict[str, Any], bool]:
@@ -454,6 +488,7 @@ class RecoveryService:
                 image_sha256=img_sha,
                 note=note,
                 captured_at=normalized_captured_at if captured_at is not None and captured_at.strip() else None,
+                same_leaf_confirmed=same_leaf_confirmed,
             )
             if clean_key
             else None
@@ -528,16 +563,25 @@ class RecoveryService:
         # Step 4: Run Phase 1 visual metrics.
         visual_metrics = analyze_leaf_image_bytes(image_bytes)
 
-        # Step 5 & 6: Metadata + Phase 3A comparison (+ diagnosis_changed guard).
+        # Step 5 & 6: Metadata + continuity check + Phase 3A comparison (+ diagnosis_changed guard).
         baseline_scan = ctx["baseline_scan"]
         prev_scan = ctx["previous_eligible_scan"]
-        followup_meta = _meta_from_prediction(prediction)
+        leaf_continuity = (
+            "user_confirmed_same_leaf"
+            if same_leaf_confirmed is True
+            else ("different_leaf_or_view" if same_leaf_confirmed is False else "unverified")
+        )
+        followup_meta = replace(_meta_from_prediction(prediction), leaf_continuity=leaf_continuity)
+        continuity_vs_base = self._run_continuity_check(
+            baseline_scan["id"], image_bytes, owner_id=owner_id
+        )
 
         comp_vs_base = compare_visual_observations(
             _metrics_from_dict(baseline_scan["visual_metrics"]),
             visual_metrics,
             baseline_meta=_meta_from_stored_scan(baseline_scan),
             followup_meta=followup_meta,
+            continuity_check=continuity_vs_base,
         ).to_dict()
 
         if diagnosis_changed_from_baseline:
@@ -549,11 +593,15 @@ class RecoveryService:
 
         comp_vs_prev: dict[str, Any] | None = None
         if prev_scan is not None and prev_scan["id"] != baseline_scan["id"]:
+            continuity_vs_prev = self._run_continuity_check(
+                prev_scan["id"], image_bytes, owner_id=owner_id
+            )
             comp_vs_prev = compare_visual_observations(
                 _metrics_from_dict(prev_scan["visual_metrics"]),
                 visual_metrics,
                 baseline_meta=_meta_from_stored_scan(prev_scan),
                 followup_meta=followup_meta,
+                continuity_check=continuity_vs_prev,
             ).to_dict()
             if (
                 eligibility_status == "eligible"

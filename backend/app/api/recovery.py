@@ -215,6 +215,7 @@ async def upload_followup_observation(
     file: UploadFile = File(...),
     note: str = Form(""),
     captured_at: str | None = Form(None),
+    same_leaf_confirmed: bool | None = Form(None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     if file.content_type not in SUPPORTED_CONTENT_TYPES:
@@ -238,6 +239,7 @@ async def upload_followup_observation(
             kb_service=kb_service,
             note=note,
             captured_at=captured_at,
+            same_leaf_confirmed=same_leaf_confirmed,
             idempotency_key=idempotency_key,
             owner_id=DEFAULT_OWNER_ID,
         )

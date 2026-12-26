@@ -24,14 +24,31 @@ from dataclasses import asdict, dataclass, field
 import math
 from typing import Any, Final
 
+import cv2
+import numpy as np
+
+from app.services.preprocessing_service import ImagePreprocessingError, decode_image_to_rgb
 from app.services.visual_metrics_service import (
+    MAX_ANALYSIS_DIM,
     MIN_BLUR_SCORE,
     WARN_DEEP_SHADOW_RATIO_IN_MASK,
     VisualMetricsResult,
+    _resize_for_analysis,
+    _segment_leaf_conservative,
 )
 
 COMPARISON_METHOD_VERSION: Final[str] = "visual_progression_compare_v1"
+CONTINUITY_METHOD_VERSION: Final[str] = "leaf_geometry_continuity_v1"
 PROVISIONAL_THRESHOLD_TYPE: Final[str] = "provisional_engineering_threshold"
+
+ALLOWED_LEAF_CONTINUITY: Final[frozenset[str]] = frozenset(
+    {"user_confirmed_same_leaf", "different_leaf_or_view", "unverified"}
+)
+CONTINUITY_NOTE: Final[str] = (
+    "Physical leaf identity cannot be automatically proven from photographs alone. "
+    "Geometric shape checks only flag strong structural or view mismatches, and "
+    "user confirmation is an attestation rather than automated proof."
+)
 
 SUPPORTED_CROPS: Final[frozenset[str]] = frozenset({"Tomato", "Potato", "Bell Pepper"})
 STRUCTURAL_NON_COLOR_CLASSES: Final[frozenset[str]] = frozenset(
@@ -52,10 +69,11 @@ ALLOWED_STATUSES: Final[frozenset[str]] = frozenset(
 
 DISCLAIMER: Final[str] = (
     "These statuses describe visible image measurements between two photographs "
-    "only, evaluated using provisional engineering thresholds. They do not measure "
-    "disease severity, do not use AI confidence to infer progress, and do not prove "
-    "cure, recovery, or biological recovery. Consult a qualified agronomist or local "
-    "agricultural extension service before making crop-management decisions."
+    "only, evaluated using provisional engineering thresholds. They cannot "
+    "automatically prove that two photographs show the same physical leaf, do not "
+    "measure disease severity, do not use AI confidence to infer progress, and do "
+    "not prove cure, recovery, or biological recovery. Consult a qualified agronomist "
+    "or local agricultural extension service before making crop-management decisions."
 )
 
 
@@ -74,6 +92,9 @@ class ComparisonConfig:
     warn_shadow_ratio: float = WARN_DEEP_SHADOW_RATIO_IN_MASK
     discolored_deadband_pp: float = 2.0
     green_ratio_deadband: float = 0.03
+    max_continuity_aspect_ratio_diff: float = 1.45
+    max_continuity_solidity_diff: float = 0.28
+    max_continuity_hu_distance: float = 2.0
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -84,6 +105,9 @@ class ComparisonConfig:
             "warn_shadow_ratio",
             "discolored_deadband_pp",
             "green_ratio_deadband",
+            "max_continuity_aspect_ratio_diff",
+            "max_continuity_solidity_diff",
+            "max_continuity_hu_distance",
         ):
             val = getattr(self, field_name)
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
@@ -92,6 +116,14 @@ class ComparisonConfig:
                 raise ValueError(f"ComparisonConfig.{field_name} must be > 0, got {val}.")
         if self.max_blur_ratio <= 1.0:
             raise ValueError(f"max_blur_ratio must be > 1.0, got {self.max_blur_ratio}.")
+        if self.max_continuity_aspect_ratio_diff <= 1.0:
+            raise ValueError(
+                f"max_continuity_aspect_ratio_diff must be > 1.0, got {self.max_continuity_aspect_ratio_diff}."
+            )
+        if self.max_continuity_solidity_diff > 1.0:
+            raise ValueError(
+                f"max_continuity_solidity_diff must be <= 1.0, got {self.max_continuity_solidity_diff}."
+            )
         if self.max_coverage_delta > 1.0:
             raise ValueError(f"max_coverage_delta must be <= 1.0, got {self.max_coverage_delta}.")
         if self.warn_shadow_ratio > 1.0:
@@ -123,6 +155,7 @@ class ObservationMetadata:
     ood_status: str | None = None
     is_ood: bool | None = None
     is_uncertain: bool | None = None
+    leaf_continuity: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,10 +170,11 @@ class ComparisonResult:
     warnings: tuple[str, ...] = field(default_factory=tuple)
     method_version: str = COMPARISON_METHOD_VERSION
     disclaimer: str = DISCLAIMER
+    continuity: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
-        return {
+        data: dict[str, Any] = {
             "status": self.status,
             "baseline_metrics": self.baseline_metrics,
             "followup_metrics": self.followup_metrics,
@@ -150,6 +184,121 @@ class ComparisonResult:
             "method_version": self.method_version,
             "disclaimer": self.disclaimer,
         }
+        if self.continuity is not None:
+            data["continuity"] = self.continuity
+        return data
+
+
+def _extract_leaf_geometry(image_bytes: bytes) -> tuple[dict[str, Any] | None, str | None]:
+    """Extract lighting-tolerant geometric shape features from a leaf photo."""
+    if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+        return None, "empty_image_bytes"
+    try:
+        rgb = decode_image_to_rgb(bytes(image_bytes))
+    except ImagePreprocessingError:
+        return None, "invalid_image_bytes"
+    try:
+        work_rgb = _resize_for_analysis(rgb, max_dim=MAX_ANALYSIS_DIM)
+        gray = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2GRAY)
+        hsv = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2HSV)
+        lab = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2LAB)
+        leaf_mask, _, seg_error = _segment_leaf_conservative(hsv, lab, gray)
+        if leaf_mask is None:
+            return None, seg_error or "segmentation_failed"
+        mask_u8 = leaf_mask.astype(np.uint8) * 255
+        contours, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return None, "no_contour_found"
+        contour = max(contours, key=cv2.contourArea)
+        area = float(cv2.contourArea(contour))
+        if area <= 0.0:
+            return None, "zero_contour_area"
+        (_, _), (rw, rh), _ = cv2.minAreaRect(contour)
+        short_side = max(1.0, min(float(rw), float(rh)))
+        long_side = max(float(rw), float(rh))
+        aspect_ratio = long_side / short_side
+        hull_area = float(cv2.contourArea(cv2.convexHull(contour)))
+        solidity = (area / hull_area) if hull_area > 0.0 else 0.0
+        hu_raw = cv2.HuMoments(cv2.moments(mask_u8)).flatten()[:4]
+        hu_log = [
+            0.0 if abs(float(v)) < 1e-12 else (-math.copysign(1.0, float(v)) * math.log10(abs(float(v))))
+            for v in hu_raw
+        ]
+        return {
+            "aspect_ratio": aspect_ratio,
+            "solidity": solidity,
+            "hu_log": hu_log,
+        }, None
+    except cv2.error as exc:
+        return None, f"opencv_error: {exc}"
+
+
+def assess_leaf_view_continuity(
+    baseline_bytes: bytes | None,
+    followup_bytes: bytes | None,
+    *,
+    config: ComparisonConfig | None = None,
+) -> dict[str, Any]:
+    """Conservative lighting-tolerant geometry check to flag major leaf/view mismatches.
+
+    NOTE: Passing this check NEVER proves two photographs show the same physical
+    leaf; ``identity_proven`` is always ``False``.
+    """
+    cfg = config if config is not None else ComparisonConfig()
+    b_geom, b_err = _extract_leaf_geometry(baseline_bytes or b"")
+    if b_geom is None:
+        return {
+            "available": False,
+            "status": "unavailable",
+            "identity_proven": False,
+            "reason": f"baseline_{b_err}",
+            "metrics": None,
+            "method_version": CONTINUITY_METHOD_VERSION,
+            "note": CONTINUITY_NOTE,
+        }
+    f_geom, f_err = _extract_leaf_geometry(followup_bytes or b"")
+    if f_geom is None:
+        return {
+            "available": False,
+            "status": "unavailable",
+            "identity_proven": False,
+            "reason": f"followup_{f_err}",
+            "metrics": None,
+            "method_version": CONTINUITY_METHOD_VERSION,
+            "note": CONTINUITY_NOTE,
+        }
+
+    b_ar = float(b_geom["aspect_ratio"])
+    f_ar = float(f_geom["aspect_ratio"])
+    ar_ratio = max(b_ar, f_ar) / max(1e-6, min(b_ar, f_ar))
+    sol_delta = abs(float(b_geom["solidity"]) - float(f_geom["solidity"]))
+    hu_dist = sum(
+        abs(float(a) - float(b))
+        for a, b in zip(b_geom["hu_log"], f_geom["hu_log"])
+    )
+
+    mismatch_reasons: list[str] = []
+    if ar_ratio > cfg.max_continuity_aspect_ratio_diff:
+        mismatch_reasons.append("aspect_ratio_mismatch")
+    if sol_delta > cfg.max_continuity_solidity_diff:
+        mismatch_reasons.append("leaf_solidity_mismatch")
+    if hu_dist > cfg.max_continuity_hu_distance:
+        mismatch_reasons.append("leaf_silhouette_mismatch")
+
+    return {
+        "available": True,
+        "status": "likely_different_view" if mismatch_reasons else "no_major_mismatch_detected",
+        "identity_proven": False,
+        "reason": mismatch_reasons[0] if mismatch_reasons else None,
+        "mismatch_reasons": mismatch_reasons,
+        "metrics": {
+            "aspect_ratio_ratio": round(ar_ratio, 4),
+            "solidity_delta": round(sol_delta, 4),
+            "hu_distance": round(hu_dist, 4),
+        },
+        "method_version": CONTINUITY_METHOD_VERSION,
+        "note": CONTINUITY_NOTE,
+    }
 
 
 def _dedupe(items: list[str]) -> tuple[str, ...]:
@@ -318,6 +467,7 @@ def compare_visual_observations(
     *,
     baseline_meta: ObservationMetadata | None = None,
     followup_meta: ObservationMetadata | None = None,
+    continuity_check: dict[str, Any] | None = None,
     config: ComparisonConfig | None = None,
 ) -> ComparisonResult:
     """Deterministically compare a baseline observation with an optional follow-up.
@@ -344,6 +494,20 @@ def compare_visual_observations(
         "no_shadow_warning": None,
         "no_structural_disease_limit": None,
         "eligible_prediction_metadata": None,
+        "leaf_continuity_confirmed": None,
+        "no_major_view_mismatch": None,
+    }
+
+    user_attestation = (
+        followup_meta.leaf_continuity
+        if (followup_meta is not None and followup_meta.leaf_continuity in ALLOWED_LEAF_CONTINUITY)
+        else "unverified"
+    )
+    continuity_summary: dict[str, Any] = {
+        "user_attestation": "baseline" if followup_metrics is None else user_attestation,
+        "automated_check": continuity_check,
+        "identity_proven": False,
+        "note": CONTINUITY_NOTE,
     }
 
     # 1. OOD always takes strict priority -> not_eligible.
@@ -367,6 +531,7 @@ def compare_visual_observations(
                 cfg=cfg,
             ),
             warnings=_dedupe(ood_reasons),
+            continuity=continuity_summary,
         )
 
     # 2. Baseline-only state when no follow-up is provided.
@@ -395,7 +560,30 @@ def compare_visual_observations(
                 cfg=cfg,
             ),
             warnings=_dedupe(warnings),
+            continuity=continuity_summary,
         )
+
+    # 2b. Conservative physical leaf-continuity gate (fails closed when unverified/mismatched).
+    if user_attestation == "different_leaf_or_view":
+        checks["leaf_continuity_confirmed"] = False
+        blocking_reasons.append("different_leaf_or_view_reported")
+    elif user_attestation != "user_confirmed_same_leaf":
+        checks["leaf_continuity_confirmed"] = False
+        blocking_reasons.append("leaf_continuity_unverified")
+    else:
+        checks["leaf_continuity_confirmed"] = True
+        quality_warnings.append("leaf_continuity_not_proven_by_cv")
+
+    if continuity_check is not None:
+        if continuity_check.get("available") is not True:
+            checks["no_major_view_mismatch"] = None
+            quality_warnings.append("continuity_check_unavailable")
+        elif continuity_check.get("status") == "likely_different_view":
+            checks["no_major_view_mismatch"] = False
+            blocking_reasons.append("possible_different_leaf_or_view")
+            quality_warnings.append("visual_continuity_mismatch_detected")
+        else:
+            checks["no_major_view_mismatch"] = True
 
     # 3. Validate metadata eligibility (OOD unavailable, uncertain, crop, structural disease).
     b_meta_block, b_meta_reasons = _check_meta_eligibility(baseline_meta, "baseline")
@@ -522,6 +710,7 @@ def compare_visual_observations(
                 cfg=cfg,
             ),
             warnings=_dedupe(warnings),
+            continuity=continuity_summary,
         )
 
     # 7. Dual-metric progression evaluation (both discolored% and green ratio must agree).
@@ -566,4 +755,5 @@ def compare_visual_observations(
             cfg=cfg,
         ),
         warnings=_dedupe(warnings),
+        continuity=continuity_summary,
     )

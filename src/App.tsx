@@ -55,18 +55,32 @@ function Shell() {
   const { db, update, route } = useApp(),
     p = db.profile;
   const [drawer, open] = useState(false),
+    [animateDrawer, setAnimateDrawer] = useState(false),
     [popup, show] = useState(""),
     [q, set] = useState("");
+  function setDrawerOpen(next: boolean, animate = true) {
+    setAnimateDrawer(animate);
+    open(next);
+  }
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         show("Search");
       }
-      if (e.key === "Escape") open(false);
+      if (e.key === "Escape") setDrawerOpen(false, true);
+    }
+    const mq = window.matchMedia("(max-width: 1000px)");
+    function handleBreakpoint() {
+      // Snap drawer closed without sweeping transition across viewport resizes.
+      setDrawerOpen(false, false);
     }
     document.addEventListener("keydown", shortcut);
-    return () => document.removeEventListener("keydown", shortcut);
+    mq.addEventListener("change", handleBreakpoint);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+      mq.removeEventListener("change", handleBreakpoint);
+    };
   }, []);
   const active =
     route === "report"
@@ -112,21 +126,34 @@ function Shell() {
   );
   return (
     <div
-      className={"shell " + (db.collapsed ? "collapsed " : "") + (drawer ? "opened" : "")}
+      className={
+        "shell " +
+        (db.collapsed ? "collapsed " : "") +
+        (drawer ? "opened " : "") +
+        (animateDrawer ? "drawer-animated" : "")
+      }
       onClick={(e) => {
         if ((e.target as Element).closest("a")) {
-          open(false);
+          setDrawerOpen(false, true);
           show("");
         }
       }}
     >
       {drawer && (
-        <button aria-label="Close menu" className="overlay mobile" onClick={() => open(false)} />
+        <button
+          aria-label="Close menu"
+          className="overlay mobile"
+          onClick={() => setDrawerOpen(false, true)}
+        />
       )}
       <aside>
         <div className="between">
           <Brand />
-          <button className="mobile" aria-label="Close sidebar" onClick={() => open(false)}>
+          <button
+            className="mobile"
+            aria-label="Close sidebar"
+            onClick={() => setDrawerOpen(false, true)}
+          >
             <X />
           </button>
         </div>
@@ -180,7 +207,11 @@ function Shell() {
       </aside>
       <div className="workspace">
         <header>
-          <button aria-label="Open menu" className="mobile" onClick={() => open(true)}>
+          <button
+            aria-label="Open menu"
+            className="mobile"
+            onClick={() => setDrawerOpen(true, true)}
+          >
             <Menu />
           </button>
           <button

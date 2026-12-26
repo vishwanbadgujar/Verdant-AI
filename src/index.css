@@ -1447,8 +1447,10 @@ main {
 @media (max-width: 1000px) {
   aside {
     transform: translateX(-102%);
-    transition: transform 0.25s;
     width: 253px;
+  }
+  .drawer-animated aside {
+    transition: transform 0.25s;
   }
   .mobile {
     display: flex;

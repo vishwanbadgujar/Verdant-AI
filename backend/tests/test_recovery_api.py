@@ -287,10 +287,12 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_imp_bytes),
                         note="Day 5 check",
                         captured_at=None,
+                        same_leaf_confirmed=True,
                         idempotency_key=None,
                     )
                 self.assertEqual(fu1["observation"]["eligibility_status"], "eligible")
                 self.assertEqual(fu1["comparison_vs_baseline"]["status"], "visual_improvement_observed")
+                self.assertFalse(fu1["comparison_vs_baseline"]["continuity"]["identity_proven"])
                 self.assertTrue(fu1["care_guidance"]["available"])
 
                 # Exact duplicate image SHA-256 in same journey -> 409 Conflict.
@@ -302,6 +304,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_imp_bytes),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=True,
                         idempotency_key=None,
                     )
                 self.assertEqual(dup_ctx.exception.status_code, 409)
@@ -316,6 +319,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_ood_bytes),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=None,
                         idempotency_key=None,
                     )
                 self.assertEqual(ood_ctx.exception.status_code, 422)
@@ -333,6 +337,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_unc_bytes),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=None,
                         idempotency_key=None,
                     )
                 self.assertEqual(fu_unc["observation"]["eligibility_status"], "unverified_uncertain")
@@ -351,6 +356,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_no_ood_bytes),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=None,
                         idempotency_key=None,
                     )
                 self.assertEqual(fu_no_ood["observation"]["eligibility_status"], "unverified_ood_unavailable")
@@ -370,6 +376,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(fu_chg_bytes),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=True,
                         idempotency_key=None,
                     )
                 self.assertEqual(fu_chg["comparison_vs_baseline"]["status"], "inconclusive")
@@ -394,6 +401,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         _FakeUploadFile(_make_png((55, 130, 55))),
                         note="",
                         captured_at=None,
+                        same_leaf_confirmed=None,
                         idempotency_key=None,
                     )
                 self.assertEqual(comp_ctx.exception.status_code, 409)
@@ -488,6 +496,125 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                 # Newly written image file MUST be rolled back / unlinked!
                 self.assertEqual([p for p in uploads.rglob("*") if p.is_file()], [])
                 self.assertEqual(repo.list_journeys(), [])
+
+        asyncio.run(_run())
+
+    def test_followup_continuity_unverified_mismatch_and_explicit_different_leaf(self) -> None:
+        import cv2
+        import numpy as np
+
+        def _textured_leaf(axes: tuple[int, int]) -> bytes:
+            rng = np.random.default_rng(7)
+            img = np.full((240, 240, 3), 220, dtype=np.uint8)
+            mask = np.zeros((240, 240), dtype=np.uint8)
+            cv2.ellipse(mask, (120, 120), axes, 0, 0, 360, 255, -1)
+            noise = rng.integers(-22, 23, size=(240, 240), dtype=np.int16)
+            leaf = np.stack(
+                [
+                    np.clip(55 + noise // 2, 20, 140).astype(np.uint8),
+                    np.clip(145 + noise, 60, 230).astype(np.uint8),
+                    np.clip(60 + noise // 2, 20, 140).astype(np.uint8),
+                ],
+                axis=-1,
+            )
+            img[mask > 0] = leaf[mask > 0]
+            buf = BytesIO()
+            Image.fromarray(img).save(buf, format="PNG")
+            return buf.getvalue()
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                _, _, _, _, kb, rec = self._setup_env(tmp)
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Continuity Tomato"))
+                round_bytes = _textured_leaf((65, 62))
+                round_bytes_2 = _textured_leaf((64, 60))
+                narrow_bytes = _textured_leaf((95, 32))
+
+                with patch(
+                    "app.services.recovery_service.analyze_leaf_image_bytes",
+                    return_value=_metrics_ok(disc=18.0, green=0.76, lesions=9),
+                ):
+                    started = await start_recovery_journey(
+                        self._req(rec, kb, _pred()),
+                        Response(),
+                        _FakeUploadFile(round_bytes),
+                        plant["id"],
+                        note="Baseline",
+                        captured_at=None,
+                        idempotency_key=None,
+                    )
+                jid = started["journey"]["id"]
+
+                # Omitting same_leaf_confirmed -> fails closed to inconclusive.
+                with patch(
+                    "app.services.recovery_service.analyze_leaf_image_bytes",
+                    return_value=_metrics_ok(disc=6.0, green=0.91, lesions=2),
+                ):
+                    fu_unv = await upload_followup_observation(
+                        self._req(rec, kb, _pred()),
+                        Response(),
+                        jid,
+                        _FakeUploadFile(round_bytes_2),
+                        note="Unconfirmed",
+                        captured_at=None,
+                        same_leaf_confirmed=None,
+                        idempotency_key="fu-cont-k1",
+                    )
+                self.assertEqual(fu_unv["comparison_vs_baseline"]["status"], "inconclusive")
+                self.assertIn("leaf_continuity_unverified", fu_unv["comparison_vs_baseline"]["warnings"])
+                self.assertFalse(fu_unv["comparison_vs_baseline"]["continuity"]["identity_proven"])
+
+                # Same Idempotency-Key with changed same_leaf_confirmed -> HTTP 409.
+                with self.assertRaises(HTTPException) as idem_ctx:
+                    await upload_followup_observation(
+                        self._req(rec, kb, _pred()),
+                        Response(),
+                        jid,
+                        _FakeUploadFile(round_bytes_2),
+                        note="Unconfirmed",
+                        captured_at=None,
+                        same_leaf_confirmed=True,
+                        idempotency_key="fu-cont-k1",
+                    )
+                self.assertEqual(idem_ctx.exception.status_code, 409)
+
+                # Different leaf silhouette even when same_leaf_confirmed=True -> inconclusive.
+                with patch(
+                    "app.services.recovery_service.analyze_leaf_image_bytes",
+                    return_value=_metrics_ok(disc=5.0, green=0.92, lesions=1),
+                ):
+                    fu_mis = await upload_followup_observation(
+                        self._req(rec, kb, _pred()),
+                        Response(),
+                        jid,
+                        _FakeUploadFile(narrow_bytes),
+                        note="Different shape",
+                        captured_at=None,
+                        same_leaf_confirmed=True,
+                        idempotency_key=None,
+                    )
+                self.assertEqual(fu_mis["comparison_vs_baseline"]["status"], "inconclusive")
+                self.assertIn("possible_different_leaf_or_view", fu_mis["comparison_vs_baseline"]["warnings"])
+                self.assertFalse(fu_mis["comparison_vs_baseline"]["continuity"]["identity_proven"])
+
+                # Explicit same_leaf_confirmed=False -> inconclusive.
+                other_bytes = _textured_leaf((63, 58))
+                with patch(
+                    "app.services.recovery_service.analyze_leaf_image_bytes",
+                    return_value=_metrics_ok(disc=4.0, green=0.93, lesions=1),
+                ):
+                    fu_diff = await upload_followup_observation(
+                        self._req(rec, kb, _pred()),
+                        Response(),
+                        jid,
+                        _FakeUploadFile(other_bytes),
+                        note="Different leaf",
+                        captured_at=None,
+                        same_leaf_confirmed=False,
+                        idempotency_key=None,
+                    )
+                self.assertEqual(fu_diff["comparison_vs_baseline"]["status"], "inconclusive")
+                self.assertIn("different_leaf_or_view_reported", fu_diff["comparison_vs_baseline"]["warnings"])
 
         asyncio.run(_run())
 
