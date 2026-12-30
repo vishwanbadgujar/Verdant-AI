@@ -324,10 +324,14 @@ export default function Public() {
           </section>
         ))}
         <section className="banner">
-          <h1>Built for transparent, grounded plant screening.</h1>
+          <h1>Built for smarter, more transparent plant health screening.</h1>
+          <p style={{ marginBottom: 12 }}>
+            VERDANT AI uses AI-powered visual analysis to help identify potential plant health
+            issues, communicate uncertainty, and guide users towards informed next steps.
+          </p>
           <p>
-            VERDANT AI focuses on Tomato, Potato, and Bell Pepper care guidance and clearly flags
-            when an image is non-plant, uncertain, or needs in-person expert inspection.
+            Detailed, curated care guidance is currently available for Tomato, Potato, and Bell
+            Pepper, with clear indications when a diagnosis requires further inspection.
           </p>
           <button
             type="button"
