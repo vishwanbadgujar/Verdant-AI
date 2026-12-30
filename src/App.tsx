@@ -6,7 +6,7 @@ import {
   useBackendHealth,
   type BackendHealthState,
 } from "./components/SystemHealth";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { motion, MotionConfig } from "framer-motion";
 import {
   LayoutDashboard,
@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { Context, useApp, load, key, go, type Scan, type Data, relative } from "./store";
+import { getCurrentUser, logoutSession, type AuthUser } from "./api";
 import { Brand, Empty, Modal } from "./UI";
 import Dashboard from "./Dashboard";
 import Plants from "./Plants";
@@ -58,7 +59,7 @@ function Loading() {
   );
 }
 function Shell({ health }: { health: BackendHealthState }) {
-  const { db, update, route } = useApp(),
+  const { db, update, route, authUser, logout } = useApp(),
     p = db.profile;
   const [drawer, open] = useState(false),
     [animateDrawer, setAnimateDrawer] = useState(false),
@@ -121,12 +122,15 @@ function Shell({ health }: { health: BackendHealthState }) {
           ...db.scans.map((s) => [s.name, s.condition + " · " + s.date, "report/" + s.id]),
         ].filter((a) => a.join(" ").toLowerCase().includes(q.toLowerCase()))
       : notifications;
+  const displayName = authUser?.name || p.name;
+  const displayEmail = authUser?.email || "Signed in";
+  const displayAvatar = authUser?.picture || p.image;
   const profile = (
     <>
-      <img className="avatar" src={p.image} alt="" />
+      <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
       <span>
-        <strong>{p.name}</strong>
-        <small>Personal account</small>
+        <strong>{displayName}</strong>
+        <small>{displayEmail}</small>
       </span>
     </>
   );
@@ -254,7 +258,7 @@ function Shell({ health }: { health: BackendHealthState }) {
               {!db.read && notifications.length > 0 && <i />}
             </button>
             <button aria-label="Account" onClick={() => show("Account")}>
-              <img className="avatar" src={p.image} alt="" />
+              <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
               <ChevronDown size={15} />
             </button>
           </div>
@@ -271,9 +275,20 @@ function Shell({ health }: { health: BackendHealthState }) {
                   Account settings
                 </a>
                 <a href="#home">
-                  <LogOut />
-                  Back to landing page
+                  <Sprout />
+                  Home page
                 </a>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => {
+                    show("");
+                    void logout();
+                  }}
+                >
+                  <LogOut />
+                  Sign out
+                </button>
               </div>
             ) : (
               <>
@@ -327,12 +342,45 @@ function Shell({ health }: { health: BackendHealthState }) {
     </div>
   );
 }
+const PUBLIC_ROUTES = new Set(["home", "login", "register", "forgot", "help"]);
+
 export default function App() {
   const [db, set] = useState(load),
     [hash, nav] = useState(location.hash),
-    [draft, setDraft] = useState<Scan>();
+    [draft, setDraft] = useState<Scan>(),
+    [authUser, setAuthUser] = useState<AuthUser | null>(null),
+    [authLoading, setAuthLoading] = useState(true);
+  const pendingRouteRef = useRef<string>("dashboard");
   const health = useBackendHealth();
-  const [route = "dashboard", id = ""] = hash.slice(1).split("/").filter(Boolean);
+  const [route = "home", id = ""] = hash.slice(1).split("/").filter(Boolean);
+  const isPublic = PUBLIC_ROUTES.has(route);
+
+  function rememberPostLoginRoute(targetHash: string) {
+    const clean = targetHash.replace(/^#/, "").trim();
+    const firstSeg = clean.split("/").filter(Boolean)[0] || "";
+    if (clean && !PUBLIC_ROUTES.has(firstSeg)) {
+      pendingRouteRef.current = clean;
+    }
+  }
+
+  function consumePostLoginRoute(): string {
+    const next = pendingRouteRef.current || "dashboard";
+    pendingRouteRef.current = "dashboard";
+    return next;
+  }
+
+  async function logout() {
+    try {
+      await logoutSession();
+    } catch {
+      // Clear local auth view state even if server session is already gone.
+    }
+    setAuthUser(null);
+    pendingRouteRef.current = "dashboard";
+    toast.success("Signed out.");
+    go("home");
+  }
+
   useEffect(() => {
     try {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(db));
@@ -346,6 +394,31 @@ export default function App() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    getCurrentUser(undefined, ctrl.signal)
+      .then((user) => {
+        if (ctrl.signal.aborted) return;
+        setAuthUser(user);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (ctrl.signal.aborted) return;
+        setAuthUser(null);
+        setAuthLoading(false);
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUser && !isPublic) {
+      rememberPostLoginRoute(hash);
+      go("login");
+    }
+  }, [authLoading, authUser, isPublic, hash]);
+
   function update(patch: Partial<Data>, message?: string) {
     const next = { ...db, ...patch };
     set(next);
@@ -358,13 +431,45 @@ export default function App() {
   }
   return (
     <MotionConfig reducedMotion="user">
-      <Context.Provider value={{ db, update, route, id, draft, setDraft }}>
+      <Context.Provider
+        value={{
+          db,
+          update,
+          route,
+          id,
+          draft,
+          setDraft,
+          authUser,
+          authLoading,
+          setAuthUser,
+          logout,
+          consumePostLoginRoute,
+          rememberPostLoginRoute,
+        }}
+      >
         <div className={(db.profile.dark ? "dark " : "") + (db.profile.compact ? "compact" : "")}>
           <Toaster richColors position="top-center" />
           {["home", "login", "register", "forgot"].includes(route) ? (
             <Suspense fallback={<Loading />}>
               <Public key={route} />
             </Suspense>
+          ) : authLoading || (!authUser && !isPublic) ? (
+            <Loading />
+          ) : route === "help" && !authUser ? (
+            <div className="public">
+              <div className="between">
+                <Brand />
+                <div className="row">
+                  <a href="#home">Home</a>
+                  <a className="btn" href="#login">
+                    Sign in
+                  </a>
+                </div>
+              </div>
+              <Suspense fallback={<Loading />}>
+                <Account />
+              </Suspense>
+            </div>
           ) : (
             <Shell key={hash} health={health} />
           )}

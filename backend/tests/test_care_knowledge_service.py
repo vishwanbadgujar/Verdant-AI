@@ -38,6 +38,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.api.knowledge import list_supported_class_metadata  # noqa: E402
 from app.api.scan import predict_plant_disease, validate_plant_image  # noqa: E402
 from app.main import app, health_check, lifespan  # noqa: E402
+from app.services.auth_service import AuthenticatedUser  # noqa: E402
 from app.services.care_knowledge_service import (  # noqa: E402
     DEFAULT_CLASS_MAP,
     DEFAULT_KB_PATH,
@@ -504,7 +505,7 @@ class TestApiAndHealthIntegration(unittest.TestCase):
                     self.assertIsNone(h["kb_version"])
                     self.assertIn("kb corrupt", h["kb_error"])
 
-                    val_res = await validate_plant_image(_FakeUploadFile(_make_image_bytes()))
+                    val_res = await validate_plant_image(_FakeUploadFile(_make_image_bytes()), user=AuthenticatedUser(id="google:test", email="test@example.com", name="Test"))
                     self.assertTrue(val_res["image_quality"]["valid"])
 
         asyncio.run(_run())
@@ -553,9 +554,10 @@ class TestApiAndHealthIntegration(unittest.TestCase):
                 base.update(overrides)
                 return base
 
+            _u = AuthenticatedUser(id="google:test", email="test@example.com", name="Test")
             # 1. Eligible Gemini assessment matching verified KB entry.
             req = _FakeRequest(SimpleNamespace(gemini_service=_FakeGemini(_gem_res()), gemini_error=None, care_knowledge_service=kb))
-            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()))
+            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()), user=_u)
             for key in (
                 "message", "filename", "provider", "assessment_status", "prediction_status",
                 "diagnosis_available", "predicted_class", "plant_name", "disease_name",
@@ -573,7 +575,7 @@ class TestApiAndHealthIntegration(unittest.TestCase):
                 gemini_error=None,
                 care_knowledge_service=kb,
             ))
-            res_unc = await predict_plant_disease(req_unc, _FakeUploadFile(_make_image_bytes()))
+            res_unc = await predict_plant_disease(req_unc, _FakeUploadFile(_make_image_bytes()), user=_u)
             self.assertFalse(res_unc["care_guidance"]["available"])
             self.assertEqual(res_unc["care_guidance"]["reason"], "inconclusive_prediction")
 
@@ -583,7 +585,7 @@ class TestApiAndHealthIntegration(unittest.TestCase):
                 gemini_error=None,
                 care_knowledge_service=kb,
             ))
-            res_np = await predict_plant_disease(req_np, _FakeUploadFile(_make_image_bytes()))
+            res_np = await predict_plant_disease(req_np, _FakeUploadFile(_make_image_bytes()), user=_u)
             self.assertFalse(res_np["care_guidance"]["available"])
             self.assertEqual(res_np["care_guidance"]["reason"], "non_plant_image")
 
@@ -593,7 +595,7 @@ class TestApiAndHealthIntegration(unittest.TestCase):
                 gemini_error=None,
                 care_knowledge_service=kb,
             ))
-            res_unk = await predict_plant_disease(req_unk, _FakeUploadFile(_make_image_bytes()))
+            res_unk = await predict_plant_disease(req_unk, _FakeUploadFile(_make_image_bytes()), user=_u)
             self.assertFalse(res_unk["care_guidance"]["available"])
             self.assertEqual(res_unk["care_guidance"]["reason"], "no_verified_kb_entry")
 

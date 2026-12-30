@@ -610,6 +610,7 @@ export default function Recovery() {
                 <img
                   className="feature"
                   src={backendCardImage(j)}
+                  crossOrigin="use-credentials"
                   alt={`${j.baseline_crop} · ${j.baseline_disease}`}
                 />
                 <div className="row wrap" style={{ gap: 6 }}>
@@ -1163,10 +1164,12 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
                 <div className={"compare " + (side ? "side" : "")}>
                   <img
                     src={resolveApiUrl(baselineObs.scan.image_url)}
+                    crossOrigin="use-credentials"
                     alt="Baseline scan"
                   />
                   <img
                     src={resolveApiUrl(latestObs.scan.image_url)}
+                    crossOrigin="use-credentials"
                     alt="Latest follow-up scan"
                     style={side ? {} : { clipPath: `inset(0 0 0 ${pos}%)` }}
                   />
@@ -1194,6 +1197,7 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
                 <img
                   className="feature"
                   src={resolveApiUrl(baselineObs.scan.image_url)}
+                  crossOrigin="use-credentials"
                   alt="Baseline scan"
                 />
                 <small>
@@ -1324,6 +1328,7 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
               <div className="row wrap" style={{ gap: 12, alignItems: "flex-start" }}>
                 <img
                   src={resolveApiUrl(obs.scan.image_url)}
+                  crossOrigin="use-credentials"
                   className="thumb"
                   alt={obs.role === "baseline" ? "Baseline leaf photo" : "Follow-up leaf photo"}
                 />

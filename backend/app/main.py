@@ -5,9 +5,11 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth import router as auth_router
 from app.api.knowledge import router as knowledge_router
 from app.api.recovery import router as recovery_router
 from app.api.scan import router as scan_router
+from app.services.auth_service import get_google_client_id
 from app.services.care_knowledge_service import (
     CareKnowledgeLoadError,
     CareKnowledgeService,
@@ -120,15 +122,19 @@ def parse_cors_origins(raw: str | None = None) -> list[str]:
     return origins
 
 
+allowed_cors_origins = parse_cors_origins()
+app.state.allowed_cors_origins = frozenset(allowed_cors_origins)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=parse_cors_origins(),
+    allow_origins=allowed_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Idempotency-Replayed"],
 )
 
+app.include_router(auth_router)
 app.include_router(scan_router)
 app.include_router(knowledge_router)
 app.include_router(recovery_router)
@@ -182,4 +188,5 @@ def health_check():
         "kb_error": kb_error,
         "db_ready": db_ready,
         "db_error": rec_error,
+        "google_auth_configured": bool(get_google_client_id()),
     }

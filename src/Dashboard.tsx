@@ -368,7 +368,7 @@ export default function Dashboard() {
                   >
                     <div className="shot">
                       {p.cover_image_url ? (
-                        <img src={resolveApiUrl(p.cover_image_url)} alt={p.name} />
+                        <img src={resolveApiUrl(p.cover_image_url)} crossOrigin="use-credentials" alt={p.name} />
                       ) : (
                         <div className="row" style={{ height: "100%", justifyContent: "center" }}>
                           <Leaf size={28} />
@@ -441,6 +441,7 @@ export default function Dashboard() {
                         <img
                           className="thumb"
                           src={resolveApiUrl(scan.image_url)}
+                          crossOrigin="use-credentials"
                           alt={diagnosisLabel}
                         />
                         <div className="stack" style={{ gap: 2, minWidth: 0 }}>

@@ -173,6 +173,7 @@ export async function predictPlantDisease(
     res = await fetch(`${baseUrl}/api/scan/predict`, {
       method: "POST",
       body: formData,
+      credentials: "include",
       signal,
     });
   } catch (err) {
@@ -530,6 +531,7 @@ async function apiRequestWithResponse<T>(
       method,
       headers: reqHeaders,
       body,
+      credentials: "include",
       signal,
     });
   } catch (err) {
@@ -566,6 +568,86 @@ export async function getHealth(
 ): Promise<HealthResponse> {
   const { data } = await apiRequestWithResponse<HealthResponse>("/health", { baseUrl, signal });
   return data;
+}
+
+// --- Google Sign-In & Server Session Auth Helpers ---
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  picture: string | null;
+};
+
+export type AuthConfigResponse = {
+  google_enabled: boolean;
+  google_client_id: string | null;
+};
+
+export type AuthSessionResponse = {
+  authenticated: boolean;
+  user: AuthUser;
+  expires_at?: string;
+};
+
+export async function getAuthConfig(
+  baseUrl: string = API_BASE_URL,
+  signal?: AbortSignal,
+): Promise<AuthConfigResponse> {
+  const { data } = await apiRequestWithResponse<AuthConfigResponse>("/api/auth/config", {
+    baseUrl,
+    signal,
+  });
+  return data;
+}
+
+export async function getCurrentUser(
+  baseUrl: string = API_BASE_URL,
+  signal?: AbortSignal,
+): Promise<AuthUser | null> {
+  try {
+    const { data } = await apiRequestWithResponse<AuthSessionResponse>("/api/auth/me", {
+      baseUrl,
+      signal,
+    });
+    return data.authenticated && data.user ? data.user : null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function signInWithGoogle(
+  credential: string,
+  baseUrl: string = API_BASE_URL,
+  signal?: AbortSignal,
+): Promise<AuthUser> {
+  const { data } = await apiRequestWithResponse<AuthSessionResponse>("/api/auth/google", {
+    method: "POST",
+    jsonBody: { credential },
+    baseUrl,
+    signal,
+  });
+  if (!data.authenticated || !data.user) {
+    throw new ApiError("Google sign-in failed to establish a session.", 401);
+  }
+  return data.user;
+}
+
+export async function logoutSession(
+  baseUrl: string = API_BASE_URL,
+  signal?: AbortSignal,
+): Promise<void> {
+  await apiRequestWithResponse<{ authenticated: boolean; logged_out: boolean }>(
+    "/api/auth/logout",
+    {
+      method: "POST",
+      baseUrl,
+      signal,
+    },
+  );
 }
 
 export async function listPlants(

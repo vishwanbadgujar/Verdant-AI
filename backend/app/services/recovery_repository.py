@@ -157,6 +157,24 @@ CREATE TABLE IF NOT EXISTS idempotency_records (
   created_at      TEXT NOT NULL,
   PRIMARY KEY (owner_id, endpoint_scope, idempotency_key)
 );
+
+CREATE TABLE IF NOT EXISTS users (
+  id            TEXT PRIMARY KEY,
+  email         TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  picture       TEXT,
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 """
 
 
@@ -1199,3 +1217,84 @@ class RecoveryRepository:
                 (note_id, journey_id, owner_id),
             )
             return {"deleted": True, "note_id": note_id}
+
+    # --- Users & Sessions (Google Sign-In) ---
+
+    def upsert_google_user(
+        self,
+        *,
+        user_id: str,
+        email: str,
+        name: str,
+        picture: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, name, picture, created_at, last_login_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  email = excluded.email,
+                  name = excluded.name,
+                  picture = excluded.picture,
+                  last_login_at = excluded.last_login_at;
+                """,
+                (user_id, email, name, picture, now, now),
+            )
+            row = conn.execute("SELECT id, email, name, picture FROM users WHERE id = ?;", (user_id,)).fetchone()
+            return {
+                "id": str(row["id"]),
+                "email": str(row["email"]),
+                "name": str(row["name"]),
+                "picture": row["picture"],
+            }
+
+    def create_session(
+        self,
+        *,
+        token_hash: str,
+        user_id: str,
+        expires_at: str,
+    ) -> None:
+        now = utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+                VALUES (?, ?, ?, ?);
+                """,
+                (token_hash, user_id, expires_at, now),
+            )
+
+    def get_user_by_session_hash(self, token_hash: str) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self._read_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT u.id, u.email, u.name, u.picture, s.expires_at
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ?;
+                """,
+                (token_hash,),
+            ).fetchone()
+            if row is None:
+                return None
+            if str(row["expires_at"]) <= now:
+                return None
+            return {
+                "id": str(row["id"]),
+                "email": str(row["email"]),
+                "name": str(row["name"]),
+                "picture": row["picture"],
+            }
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._write_tx() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?;", (token_hash,))
+
+    def prune_expired_sessions(self) -> None:
+        now = utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?;", (now,))

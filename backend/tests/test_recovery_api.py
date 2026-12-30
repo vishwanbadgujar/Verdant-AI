@@ -40,6 +40,7 @@ from app.api.recovery import (  # noqa: E402
 )
 from app.api.scan import validate_plant_image  # noqa: E402
 from app.main import app, health_check, lifespan  # noqa: E402
+from app.services.auth_service import AuthenticatedUser  # noqa: E402
 from app.services.care_knowledge_service import CareKnowledgeService  # noqa: E402
 from app.services.image_storage_service import LocalImageStorageService  # noqa: E402
 from app.services.recovery_repository import RecoveryRepository  # noqa: E402
@@ -226,6 +227,9 @@ class _FakeRequest:
         self.app = SimpleNamespace(state=state)
 
 
+_TEST_USER = AuthenticatedUser(id="google:test-rec", email="rec@example.com", name="Rec Test")
+
+
 class TestRecoveryApiIntegration(unittest.TestCase):
     def _setup_env(self, tmp: str):
         tmp_path = Path(tmp)
@@ -253,7 +257,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 _, uploads, _, repo, kb, rec = self._setup_env(tmp)
-                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato 1"))
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato 1"), user=_TEST_USER)
 
                 bad_cases = [
                     _pred(ood_status="out_of_distribution", is_ood=True),
@@ -271,6 +275,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                             note="",
                             captured_at=None,
                             idempotency_key=None,
+                            user=_TEST_USER,
                         )
                     self.assertEqual(ctx.exception.status_code, 422)
 
@@ -285,7 +290,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path, uploads, storage, repo, kb, rec = self._setup_env(tmp)
-                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Patio Tomato"))
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Patio Tomato"), user=_TEST_USER)
                 base_bytes = _make_png((45, 145, 65))
                 fu_imp_bytes = _make_png((46, 150, 66))
                 fu_unc_bytes = _make_png((47, 142, 62))
@@ -307,6 +312,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         note="Day 1 baseline",
                         captured_at=None,
                         idempotency_key="start-k1",
+                        user=_TEST_USER,
                     )
                 jid = started["journey"]["id"]
                 base_scan_id = started["scan"]["id"]
@@ -325,6 +331,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                     note="Day 1 baseline",
                     captured_at=None,
                     idempotency_key="start-k1",
+                    user=_TEST_USER,
                 )
                 self.assertEqual(replayed["journey"]["id"], jid)
                 self.assertEqual(resp_replay.headers.get("X-Idempotency-Replayed"), "true")
@@ -339,11 +346,12 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         note="Day 1 baseline",
                         captured_at=None,
                         idempotency_key="start-k1",
+                        user=_TEST_USER,
                     )
                 self.assertEqual(idem_ctx.exception.status_code, 409)
 
                 # Safe image streaming header check.
-                img_resp = get_scan_image(self._req(rec, kb, _pred()), base_scan_id)
+                img_resp = get_scan_image(self._req(rec, kb, _pred()), base_scan_id, user=_TEST_USER)
                 self.assertEqual(img_resp.headers.get("X-Content-Type-Options"), "nosniff")
                 self.assertEqual(img_resp.media_type, "image/png")
 
@@ -361,6 +369,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=True,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu1["observation"]["eligibility_status"], "eligible")
                 self.assertEqual(fu1["comparison_vs_baseline"]["status"], "visual_improvement_observed")
@@ -378,6 +387,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=True,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(dup_ctx.exception.status_code, 409)
 
@@ -393,6 +403,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(ood_ctx.exception.status_code, 422)
                 self.assertEqual(len(repo.get_all_referenced_image_paths()), count_before_ood)
@@ -411,6 +422,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_unc["observation"]["eligibility_status"], "unverified_uncertain")
                 self.assertEqual(fu_unc["comparison_vs_baseline"]["status"], "inconclusive")
@@ -430,6 +442,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_no_ood["observation"]["eligibility_status"], "unverified_uncertain")
                 self.assertEqual(fu_no_ood["comparison_vs_baseline"]["status"], "inconclusive")
@@ -450,6 +463,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=True,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_chg["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertTrue(fu_chg["comparison_vs_baseline"]["diagnosis_changed"])
@@ -462,8 +476,8 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                 self.assertEqual(fu_chg["scan"]["care_guidance_summary"]["reason"], "diagnosis_changed")
 
                 # 7. Care note + complete/resume + reject follow-up on completed journey.
-                add_care_note(self._req(rec, kb, _pred()), jid, CareNoteCreateBody(note="Applied mulch"))
-                done_j = update_journey_status(self._req(rec, kb, _pred()), jid, JourneyStatusBody(status="completed"))
+                add_care_note(self._req(rec, kb, _pred()), jid, CareNoteCreateBody(note="Applied mulch"), user=_TEST_USER)
+                done_j = update_journey_status(self._req(rec, kb, _pred()), jid, JourneyStatusBody(status="completed"), user=_TEST_USER)
                 self.assertEqual(done_j["status"], "completed")
                 with self.assertRaises(HTTPException) as comp_ctx:
                     await upload_followup_observation(
@@ -475,14 +489,15 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(comp_ctx.exception.status_code, 409)
 
                 # Timeline integrity & plant deletion retains scan rows + files.
-                detail = get_journey_detail(self._req(rec, kb, _pred()), jid)
+                detail = get_journey_detail(self._req(rec, kb, _pred()), jid, user=_TEST_USER)
                 self.assertEqual(len(detail["observations"]), 5)
                 self.assertEqual(len(detail["care_notes"]), 1)
-                del_res = delete_plant(self._req(rec, kb, _pred()), plant["id"])
+                del_res = delete_plant(self._req(rec, kb, _pred()), plant["id"], user=_TEST_USER)
                 self.assertEqual(del_res["retained_scans"], 5)
                 self.assertEqual(del_res["removed_journeys"], 1)
                 # All 5 stored images remain on disk after plant deletion.
@@ -497,7 +512,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 _, uploads, _, repo, kb, rec = self._setup_env(tmp)
-                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato Time"))
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato Time"), user=_TEST_USER)
 
                 # PNG bytes declared as image/jpeg -> HTTP 422, zero disk/DB writes.
                 with self.assertRaises(HTTPException) as mime_ctx:
@@ -509,6 +524,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         note="",
                         captured_at=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(mime_ctx.exception.status_code, 422)
                 self.assertEqual([p for p in uploads.rglob("*") if p.is_file()], [])
@@ -524,6 +540,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                             note="",
                             captured_at=bad_ts,
                             idempotency_key=None,
+                            user=_TEST_USER,
                         )
                     self.assertEqual(ts_ctx.exception.status_code, 400)
 
@@ -540,10 +557,11 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         note="",
                         captured_at="2026-12-26T15:30:00+05:30",
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(started["scan"]["captured_at"], "2026-12-26T10:00:00Z")
                 self.assertEqual(started["baseline_observation"]["observed_at"], "2026-12-26T10:00:00Z")
-                self.assertEqual(len(repo.list_journeys()), 1)
+                self.assertEqual(len(repo.list_journeys(owner_id=_TEST_USER.id)), 1)
 
         asyncio.run(_run())
 
@@ -551,7 +569,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 _, uploads, _, repo, kb, rec = self._setup_env(tmp)
-                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato Rollback"))
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Tomato Rollback"), user=_TEST_USER)
                 with patch.object(
                     repo, "create_journey_with_baseline", side_effect=sqlite3.OperationalError("db write failed")
                 ):
@@ -564,6 +582,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                             note="",
                             captured_at=None,
                             idempotency_key=None,
+                            user=_TEST_USER,
                         )
                 # Newly written image file MUST be rolled back / unlinked!
                 self.assertEqual([p for p in uploads.rglob("*") if p.is_file()], [])
@@ -597,7 +616,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 _, _, _, _, kb, rec = self._setup_env(tmp)
-                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Continuity Tomato"))
+                plant = create_plant(self._req(rec, kb, _pred()), PlantCreateBody(name="Continuity Tomato"), user=_TEST_USER)
                 round_bytes = _textured_leaf((65, 62))
                 round_bytes_2 = _textured_leaf((64, 60))
                 narrow_bytes = _textured_leaf((95, 32))
@@ -614,6 +633,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         note="Baseline",
                         captured_at=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 jid = started["journey"]["id"]
 
@@ -631,6 +651,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=None,
                         idempotency_key="fu-cont-k1",
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_unv["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertIn("leaf_continuity_unverified", fu_unv["comparison_vs_baseline"]["warnings"])
@@ -647,6 +668,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=True,
                         idempotency_key="fu-cont-k1",
+                        user=_TEST_USER,
                     )
                 self.assertEqual(idem_ctx.exception.status_code, 409)
 
@@ -664,6 +686,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=True,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_mis["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertIn("possible_different_leaf_or_view", fu_mis["comparison_vs_baseline"]["warnings"])
@@ -684,6 +707,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         captured_at=None,
                         same_leaf_confirmed=False,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 self.assertEqual(fu_diff["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertIn("different_leaf_or_view_reported", fu_diff["comparison_vs_baseline"]["warnings"])
@@ -705,7 +729,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                     self.assertFalse(h["db_ready"])
                     self.assertIn("locked", h["db_error"])
 
-                    val = await validate_plant_image(_FakeUploadFile(_make_png()))
+                    val = await validate_plant_image(_FakeUploadFile(_make_png()), user=_TEST_USER)
                     self.assertTrue(val["image_quality"]["valid"])
 
         asyncio.run(_run())

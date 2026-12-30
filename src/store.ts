@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { toast } from "sonner";
 import type {
+  AuthUser,
   CareGuidance,
   GeminiAssessmentStatus,
   GeminiCertainty,
@@ -233,6 +234,12 @@ export const Context = createContext<{
   id: string;
   draft?: Scan;
   setDraft: (s: Scan) => void;
+  authUser: AuthUser | null;
+  authLoading: boolean;
+  setAuthUser: (u: AuthUser | null) => void;
+  logout: () => Promise<void>;
+  consumePostLoginRoute: () => string;
+  rememberPostLoginRoute: (hash: string) => void;
 }>(null!);
 export const useApp = () => useContext(Context);
 export const disclaimer =

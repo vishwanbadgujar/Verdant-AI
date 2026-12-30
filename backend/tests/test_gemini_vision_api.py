@@ -46,6 +46,9 @@ from app.api.recovery import (  # noqa: E402
     upload_followup_observation,
 )
 from app.api.scan import predict_plant_disease  # noqa: E402
+from app.services.auth_service import AuthenticatedUser  # noqa: E402
+
+_TEST_USER = AuthenticatedUser(id="google:test-user", email="test@example.com", name="Test Grower")
 from app.main import app, health_check, lifespan  # noqa: E402
 from app.services.care_knowledge_service import CareKnowledgeService  # noqa: E402
 from app.services.gemini_vision_service import (  # noqa: E402
@@ -162,7 +165,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         client = _FakeGenAiClient(lambda _kw: _valid_gemini_payload())
         svc = GeminiVisionService(model_id="gemini-3.5-flash-lite", client=client)
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(len(client.interactions.calls), 1)
         call = client.interactions.calls[0]
@@ -187,7 +190,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(res["assessment_status"], "assessed")
         self.assertTrue(res["is_healthy"])
@@ -207,7 +210,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(res["assessment_status"], "assessed")
         self.assertEqual(res["plant_name"], "Rose")
@@ -219,7 +222,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         payload = _valid_gemini_payload(certainty="low", inconclusive=True)
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(res["assessment_status"], "inconclusive")
         self.assertEqual(res["prediction_status"], "uncertain")
@@ -242,7 +245,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(res["assessment_status"], "non_plant")
         self.assertEqual(res["prediction_status"], "out_of_distribution")
@@ -258,7 +261,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertEqual(res["assessment_status"], "poor_quality")
         self.assertFalse(res["diagnosis_available"])
@@ -271,16 +274,16 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         req = _FakeRequest(self._state(svc))
 
         with self.assertRaises(HTTPException) as bad_mime:
-            asyncio.run(predict_plant_disease(req, _FakeUploadFile(b"x", "a.txt", "text/plain")))
+            asyncio.run(predict_plant_disease(req, _FakeUploadFile(b"x", "a.txt", "text/plain"), user=_TEST_USER))
         self.assertEqual(bad_mime.exception.status_code, 400)
 
         with self.assertRaises(HTTPException) as corrupt:
-            asyncio.run(predict_plant_disease(req, _FakeUploadFile(b"not-an-image", "bad.png", "image/png")))
+            asyncio.run(predict_plant_disease(req, _FakeUploadFile(b"not-an-image", "bad.png", "image/png"), user=_TEST_USER))
         self.assertEqual(corrupt.exception.status_code, 400)
 
         oversized = b"\x00" * (10 * 1024 * 1024 + 1)
         with self.assertRaises(HTTPException) as big:
-            asyncio.run(predict_plant_disease(req, _FakeUploadFile(oversized, "huge.png", "image/png")))
+            asyncio.run(predict_plant_disease(req, _FakeUploadFile(oversized, "huge.png", "image/png"), user=_TEST_USER))
         self.assertEqual(big.exception.status_code, 400)
 
         self.assertEqual(len(client.interactions.calls), 0)
@@ -289,7 +292,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         svc_bad_json = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: "{not valid json"))
         with self.assertRaises(HTTPException) as ctx1:
             asyncio.run(
-                predict_plant_disease(_FakeRequest(self._state(svc_bad_json)), _FakeUploadFile(_make_png()))
+                predict_plant_disease(_FakeRequest(self._state(svc_bad_json)), _FakeUploadFile(_make_png()), user=_TEST_USER)
             )
         self.assertEqual(ctx1.exception.status_code, 502)
 
@@ -298,7 +301,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         with self.assertRaises(HTTPException) as ctx2:
             asyncio.run(
-                predict_plant_disease(_FakeRequest(self._state(svc_bad_schema)), _FakeUploadFile(_make_png()))
+                predict_plant_disease(_FakeRequest(self._state(svc_bad_schema)), _FakeUploadFile(_make_png()), user=_TEST_USER)
             )
         self.assertEqual(ctx2.exception.status_code, 502)
 
@@ -326,6 +329,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
                     predict_plant_disease(
                         _FakeRequest(self._state(svc, gemini_error=svc.config_error)),
                         _FakeUploadFile(_make_png()),
+                        user=_TEST_USER,
                     )
                 )
             self.assertEqual(ctx.exception.status_code, 503)
@@ -347,7 +351,7 @@ class TestGeminiVisionServiceAndScanApi(unittest.TestCase):
         )
         svc = GeminiVisionService(client=_FakeGenAiClient(lambda _kw: payload))
         res = asyncio.run(
-            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()))
+            predict_plant_disease(_FakeRequest(self._state(svc)), _FakeUploadFile(_make_png()), user=_TEST_USER)
         )
         self.assertTrue(res["treatment_text_blocked"])
         self.assertEqual(res["assessment_status"], "inconclusive")
@@ -387,7 +391,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
             )
             req = _FakeRequest(state)
 
-            plant = create_plant(req, PlantCreateBody(name="Patio Tomato", species="Solanum lycopersicum"))
+            plant = create_plant(req, PlantCreateBody(name="Patio Tomato", species="Solanum lycopersicum"), user=_TEST_USER)
             img_base = _make_png((45, 145, 65))
             img_f1 = _make_png((50, 150, 68))
             img_f2 = _make_png((55, 140, 70))
@@ -411,6 +415,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                         note="",
                         captured_at=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 )
             self.assertEqual(ctx_h.exception.status_code, 422)
@@ -435,6 +440,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                         note="",
                         captured_at=None,
                         idempotency_key=None,
+                        user=_TEST_USER,
                     )
                 )
             self.assertEqual(ctx_np.exception.status_code, 422)
@@ -457,6 +463,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                         note="Baseline leaf",
                         captured_at=None,
                         idempotency_key="gem-base-1",
+                        user=_TEST_USER,
                     )
                 )
                 jid = started["journey"]["id"]
@@ -481,6 +488,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                             captured_at=None,
                             same_leaf_confirmed=True,
                             idempotency_key="gem-fu-1",
+                            user=_TEST_USER,
                         )
                     )
                 self.assertEqual(fu1["observation"]["eligibility_status"], "eligible")
@@ -502,6 +510,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                             captured_at=None,
                             same_leaf_confirmed=True,
                             idempotency_key="gem-fu-2",
+                            user=_TEST_USER,
                         )
                     )
                 self.assertEqual(fu2["observation"]["eligibility_status"], "unverified_uncertain")
@@ -529,6 +538,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                             captured_at=None,
                             same_leaf_confirmed=True,
                             idempotency_key="gem-fu-3",
+                            user=_TEST_USER,
                         )
                     )
                 self.assertEqual(fu3["comparison_vs_baseline"]["status"], "inconclusive")
@@ -536,7 +546,7 @@ class TestGeminiRecoveryIntegration(unittest.TestCase):
                 self.assertFalse(fu3["care_guidance"]["available"])
                 self.assertEqual(fu3["care_guidance"]["reason"], "diagnosis_changed")
 
-                detail = get_journey_detail(req, jid)
+                detail = get_journey_detail(req, jid, user=_TEST_USER)
                 self.assertEqual(detail["journey"]["baseline_class"], "Tomato___Early_blight")
                 self.assertEqual(len(detail["observations"]), 4)
 

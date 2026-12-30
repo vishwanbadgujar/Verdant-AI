@@ -1,26 +1,246 @@
 import Input from "./components/ui/input";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Eye, EyeOff, ArrowRight, ScanLine } from "lucide-react";
+import { ArrowRight, ScanLine, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useApp, go } from "./store";
+import { ApiError, getAuthConfig, signInWithGoogle } from "./api";
 import { Brand, Modal } from "./UI";
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (options: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+            ux_mode?: "popup" | "redirect";
+            auto_select?: boolean;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              theme?: "outline" | "filled_blue" | "filled_black";
+              size?: "large" | "medium" | "small";
+              text?: "signin_with" | "signup_with" | "continue_with" | "signin";
+              shape?: "rectangular" | "pill" | "circle" | "square";
+              width?: number;
+            },
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
+const GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
+let gisLoadPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityScript(): Promise<void> {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (gisLoadPromise) return gisLoadPromise;
+  gisLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SCRIPT_SRC}"]`);
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => {
+        gisLoadPromise = null;
+        reject(new Error("Could not load Google Sign-In script."));
+      }, { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = GIS_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gisLoadPromise = null;
+      reject(new Error("Could not load Google Sign-In script."));
+    };
+    document.head.appendChild(script);
+  });
+  return gisLoadPromise;
+}
+
+function GoogleSignInControl({
+  mode,
+  onSignedIn,
+}: {
+  mode: "signin" | "signup";
+  onSignedIn: () => void;
+}) {
+  const { setAuthUser } = useApp();
+  const buttonRef = useRef<HTMLDivElement | null>(null);
+  const [clientId, setClientId] = useState<string>(
+    () => (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || "",
+  );
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(!clientId);
+  const [signingIn, setSigningIn] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (clientId) {
+      setLoadingConfig(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    getAuthConfig(undefined, ctrl.signal)
+      .then((cfg) => {
+        if (ctrl.signal.aborted) return;
+        if (cfg.google_enabled && cfg.google_client_id) {
+          setClientId(cfg.google_client_id);
+        } else {
+          setError("Google Sign-In is not configured on the backend (GOOGLE_CLIENT_ID missing).");
+        }
+        setLoadingConfig(false);
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return;
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not reach the authentication server. Please try again.",
+        );
+        setLoadingConfig(false);
+      });
+    return () => ctrl.abort();
+  }, [clientId]);
+
+  useEffect(() => {
+    if (!clientId) return;
+    let cancelled = false;
+    setError(null);
+
+    loadGoogleIdentityScript()
+      .then(() => {
+        if (cancelled) return;
+        const gsi = window.google?.accounts?.id;
+        const container = buttonRef.current;
+        if (!gsi || !container) {
+          setError("Google Sign-In failed to initialize. Refresh the page and try again.");
+          return;
+        }
+        container.innerHTML = "";
+        gsi.initialize({
+          client_id: clientId,
+          ux_mode: "popup",
+          auto_select: false,
+          callback: async (response) => {
+            const credential = response?.credential?.trim();
+            if (!credential) {
+              setError("Google did not return a sign-in token. Please try again.");
+              return;
+            }
+            setError(null);
+            setSigningIn(true);
+            try {
+              const user = await signInWithGoogle(credential);
+              setAuthUser(user);
+              toast.success(`Signed in as ${user.name}`);
+              onSignedIn();
+            } catch (err) {
+              setError(
+                err instanceof ApiError
+                  ? err.message
+                  : "Google sign-in verification failed. Please try again.",
+              );
+            } finally {
+              setSigningIn(false);
+            }
+          },
+        });
+        gsi.renderButton(container, {
+          theme: "outline",
+          size: "large",
+          text: mode === "signup" ? "signup_with" : "continue_with",
+          shape: "rectangular",
+          width: 300,
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Could not load Google Sign-In.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, mode, onSignedIn, setAuthUser]);
+
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {loadingConfig && (
+        <div className="row" role="status" style={{ gap: 8 }}>
+          <LoaderCircle size={16} className="animate-spin" />
+          <small>Loading Google Sign-In…</small>
+        </div>
+      )}
+      {signingIn && (
+        <div className="row" role="status" style={{ gap: 8 }}>
+          <LoaderCircle size={16} className="animate-spin" />
+          <small>Verifying Google sign-in with backend…</small>
+        </div>
+      )}
+      <div
+        ref={buttonRef}
+        style={{
+          minHeight: 44,
+          display: "flex",
+          justifyContent: "center",
+          opacity: signingIn ? 0.6 : 1,
+          pointerEvents: signingIn ? "none" : "auto",
+        }}
+      />
+      {error && (
+        <div className="notice row" role="alert" style={{ marginBottom: 0 }}>
+          <TriangleAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Public() {
-  const { route, db, update } = useApp(),
-    [visible, show] = useState(false),
-    [sent, set] = useState(false),
-    [terms, open] = useState(false),
-    login = route === "login",
-    forgot = route === "forgot";
+  const { route, authUser, authLoading, consumePostLoginRoute, rememberPostLoginRoute } = useApp();
+  const [terms, open] = useState(false);
+  const login = route === "login";
+  const forgot = route === "forgot";
+
+  useEffect(() => {
+    if (!authLoading && authUser && (login || route === "register")) {
+      go(consumePostLoginRoute());
+    }
+  }, [authLoading, authUser, login, route, consumePostLoginRoute]);
+
+  function openProtected(target: string) {
+    if (authUser) {
+      go(target);
+      return;
+    }
+    rememberPostLoginRoute(target);
+    go("login");
+  }
+
   if (route === "home")
     return (
       <div className="public">
         <div className="between">
           <Brand />
           <div className="row">
-            <a href="#login">Sign in</a>
-            <a className="btn" href="#dashboard">
-              Get started
-            </a>
+            {authUser ? (
+              <a className="btn" href="#dashboard">
+                Open Dashboard <ArrowRight />
+              </a>
+            ) : (
+              <>
+                <a href="#login">Sign in</a>
+                <a className="btn" href="#login">
+                  Get started
+                </a>
+              </>
+            )}
           </div>
         </div>
         <div className="hero split">
@@ -32,12 +252,16 @@ export default function Public() {
               time.
             </p>
             <div className="row wrap">
-              <a className="btn" href="#scanner">
+              <button type="button" className="btn" onClick={() => openProtected("scanner")}>
                 Analyze Your Plant <ArrowRight />
-              </a>
-              <a href="#dashboard" className="btn secondary">
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => openProtected("dashboard")}
+              >
                 Explore Platform
-              </a>
+              </button>
             </div>
           </div>
           <div className="visual">
@@ -89,140 +313,93 @@ export default function Public() {
                   ][i]
                 }
               </p>
-              <a href={["#scanner", "#recovery", "#plants"][i]} className="link">
+              <button
+                type="button"
+                className="link"
+                onClick={() => openProtected(["scanner", "recovery", "plants"][i])}
+              >
                 {["Open AI Scanner", "Open Recovery Center", "Open My Plants"][i]} <ArrowRight />
-              </a>
+              </button>
             </div>
           </section>
         ))}
         <section className="banner">
           <h1>Built for transparent, grounded plant screening.</h1>
           <p>
-            VERDANT AI focuses on Tomato, Potato, and Bell Pepper leaves and clearly flags when an
-            image is unsupported, uncertain, or needs in-person expert inspection.
+            VERDANT AI focuses on Tomato, Potato, and Bell Pepper care guidance and clearly flags
+            when an image is non-plant, uncertain, or needs in-person expert inspection.
           </p>
-          <a href="#scanner" className="btn secondary">
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => openProtected("scanner")}
+          >
             Open AI Scanner
-          </a>
+          </button>
         </section>
         <footer className="between wrap">
           <Brand />
           <a href="#help">Help & Support</a>
-          <a href="#login">Sign in</a>© Verdant AI · Plant Intelligence &amp; Recovery
+          <a href={authUser ? "#dashboard" : "#login"}>
+            {authUser ? "Dashboard" : "Sign in"}
+          </a>
+          © Verdant AI · Plant Intelligence &amp; Recovery
         </footer>
       </div>
     );
+
   return (
     <div className="auth">
       <img src="/leaf2.webp" alt="" />
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          if (forgot) return set(true);
-          if (!login && data.get("password") !== data.get("confirm"))
-            return toast.error("Passwords do not match");
-          if (!login || data.get("remember"))
-            update({
-              profile: {
-                ...db.profile,
-                name: String(data.get("name") || db.profile.name),
-                email: String(data.get("email")),
-              },
-            });
-          go("dashboard");
+          toast("Password sign-in is not enabled. Please continue with Google.");
         }}
       >
         <Brand />
-        <h1>{login ? "Welcome back" : forgot ? "Reset password" : "Create account"}</h1>
-        <small>Local demo only. Use sample credentials, not a real password.</small>
-        {sent ? (
-          <p>
-            Reset preview complete. In a connected account, a reset link would arrive by email. No
-            email was sent.
-          </p>
-        ) : (
+        <h1>{login ? "Sign in to Verdant AI" : forgot ? "Reset password" : "Create your account"}</h1>
+        <small>
+          {forgot
+            ? "Accounts use Google Sign-In. Manage password recovery through your Google Account."
+            : "Sign in securely with your Google account. Each account has isolated plants, scans, and recovery journeys."}
+        </small>
+
+        {!forgot && (
+          <GoogleSignInControl
+            mode={login ? "signin" : "signup"}
+            onSignedIn={() => go(consumePostLoginRoute())}
+          />
+        )}
+
+        {!forgot && (
           <>
-            {forgot && <p>Enter the email associated with your account.</p>}
-            {!login && !forgot && (
-              <label>
-                Full name
-                <Input name="name" required pattern=".*\S.*" />
-              </label>
-            )}
-            <label>
-              Email
-              <Input name="email" required type="email" />
-            </label>
-            {!forgot && (
-              <>
-                <label>
-                  Password
-                  <div className="row">
-                    <Input
-                      required
-                      minLength={8}
-                      placeholder="At least 8 characters"
-                      type={visible ? "text" : "password"}
-                      name="password"
-                    />
-                    <button
-                      aria-label="Show or hide password"
-                      type="button"
-                      onClick={() => show(!visible)}
-                    >
-                      {visible ? <EyeOff /> : <Eye />}
-                    </button>
-                  </div>
-                </label>
-                {login ? (
-                  <div className="between">
-                    <label className="row">
-                      <input type="checkbox" name="remember" />
-                      Remember me
-                    </label>
-                    <a href="#forgot">Forgot password?</a>
-                  </div>
-                ) : (
-                  <>
-                    <label>
-                      Confirm password
-                      <Input required type={visible ? "text" : "password"} name="confirm" />
-                    </label>
-                    <label className="row">
-                      <Input required type="checkbox" />I accept the{" "}
-                      <button className="link" type="button" onClick={() => open(true)}>
-                        terms and conditions
-                      </button>
-                    </label>
-                  </>
-                )}
-              </>
-            )}
-            <button className="btn">
-              {login ? "Sign in" : forgot ? "Send reset instructions" : "Create account"}
+            <div className="inset stack" style={{ gap: 6 }}>
+              <small>Email &amp; password sign-in is disabled to prevent unverified access.</small>
+              <Input type="email" placeholder="Email (Google Sign-In only)" disabled />
+            </div>
+            <button className="link" type="button" onClick={() => open(true)}>
+              Privacy &amp; terms notice
             </button>
-            {login && (
-              <button
-                className="btn secondary"
-                type="button"
-                onClick={() => toast("Google sign-in is unavailable in demo mode.")}
-              >
-                Continue with Google
-              </button>
-            )}
           </>
         )}
-        <a className="link" href={login ? "#register" : "#login"}>
-          {login ? "Create account" : "Back to sign in"}
-        </a>
+
+        <div className="between wrap" style={{ gap: 8 }}>
+          <a className="link" href={login ? "#register" : "#login"}>
+            {login ? "Create account" : "Back to sign in"}
+          </a>
+          <a className="link" href="#home">
+            Back to home
+          </a>
+        </div>
       </form>
       {terms && (
-        <Modal title="Local workspace notice" close={() => open(false)}>
-          Profile and sign-in forms are local previews only and do not create a secure cloud
-          account. Plant disease screening runs on the local FastAPI backend (EfficientNet-B0 with
-          Relative Mahalanobis OOD screening) for 15 classes across Tomato, Potato, and Bell Pepper.
-          Recovery journeys persist in local SQLite storage.
+        <Modal title="Privacy & workspace notice" close={() => open(false)}>
+          Authentication uses Google Identity Services verified on the Verdant AI backend with an
+          HttpOnly session cookie. Uploaded leaf images are sent to the Google Gemini Developer API
+          for visual assessment (store=False). Curated care guidance covers 15 verified Tomato,
+          Potato, and Bell Pepper classes only. Plant profiles and recovery journeys are isolated per
+          signed-in user account.
         </Modal>
       )}
     </div>

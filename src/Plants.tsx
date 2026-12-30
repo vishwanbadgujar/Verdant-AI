@@ -250,7 +250,7 @@ function BackendPlantCards({
         >
           <div className="shot">
             {p.cover_image_url ? (
-              <img src={resolveApiUrl(p.cover_image_url)} alt={p.name} />
+              <img src={resolveApiUrl(p.cover_image_url)} crossOrigin="use-credentials" alt={p.name} />
             ) : (
               <div
                 style={{
@@ -637,7 +637,7 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
       <div className="split">
         <section className="panel">
           {activePhoto ? (
-            <img className="feature" src={activePhoto} alt={plant.name} />
+            <img className="feature" src={activePhoto} crossOrigin="use-credentials" alt={plant.name} />
           ) : (
             <div
               className="feature"
@@ -662,7 +662,7 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
                 const url = resolveApiUrl(scan.image_url);
                 return (
                   <button key={`scan-${scan.id}`} type="button" onClick={() => setPic(url)}>
-                    <img className="thumb" alt="Plant scan photo" src={url} />
+                    <img className="thumb" alt="Plant scan photo" src={url} crossOrigin="use-credentials" />
                   </button>
                 );
               })}
@@ -717,6 +717,7 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
               <div className="inset row wrap" key={scan.id} style={{ gap: 12 }}>
                 <img
                   src={resolveApiUrl(scan.image_url)}
+                  crossOrigin="use-credentials"
                   className="thumb"
                   alt={scan.disease_name || scan.prediction_status}
                 />

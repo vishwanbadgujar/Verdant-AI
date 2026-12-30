@@ -1,5 +1,6 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException, Request
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request
 
+from app.services.auth_service import AuthenticatedUser, require_authenticated_user
 from app.services.care_knowledge_service import CareKnowledgeService
 from app.services.gemini_vision_service import (
     GeminiMalformedResponseError,
@@ -17,7 +18,10 @@ SUPPORTED_CONTENT_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 
 @router.post("/validate")
-async def validate_plant_image(file: UploadFile = File(...)):
+async def validate_plant_image(
+    file: UploadFile = File(...),
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
     if file.content_type not in SUPPORTED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,
@@ -38,7 +42,11 @@ async def validate_plant_image(file: UploadFile = File(...)):
 
 
 @router.post("/predict")
-async def predict_plant_disease(request: Request, file: UploadFile = File(...)):
+async def predict_plant_disease(
+    request: Request,
+    file: UploadFile = File(...),
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
     if file.content_type not in SUPPORTED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,

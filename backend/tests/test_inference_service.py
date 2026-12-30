@@ -28,6 +28,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.api.scan import predict_plant_disease, validate_plant_image  # noqa: E402
+from app.services.auth_service import AuthenticatedUser  # noqa: E402
 from app.main import app, health_check, lifespan  # noqa: E402
 from app.services.inference_service import (  # noqa: E402
     DEFAULT_UNCERTAINTY_THRESHOLD,
@@ -348,14 +349,15 @@ class TestScanApiAndHealthIntegration(unittest.TestCase):
                     self.assertIn("GEMINI_API_KEY", h["gemini_error"])
 
                     # /api/scan/validate must still succeed unchanged!
-                    val_res = await validate_plant_image(_FakeUploadFile(_make_image_bytes()))
+                    _u = AuthenticatedUser(id="google:test", email="test@example.com", name="Test")
+                    val_res = await validate_plant_image(_FakeUploadFile(_make_image_bytes()), user=_u)
                     self.assertEqual(val_res["message"], "Image uploaded and validated successfully")
                     self.assertTrue(val_res["image_quality"]["valid"])
 
                     # /api/scan/predict must return HTTP 503 with NO EfficientNet fallback.
                     req = _FakeRequest(app.state)
                     with self.assertRaises(HTTPException) as ctx:
-                        await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()))
+                        await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()), user=_u)
                     self.assertEqual(ctx.exception.status_code, 503)
                     self.assertIn("GEMINI_API_KEY", ctx.exception.detail)
 
@@ -398,26 +400,28 @@ class TestScanApiAndHealthIntegration(unittest.TestCase):
 
             req = _FakeRequest(SimpleNamespace(gemini_service=_FakeGemini(), gemini_error=None, care_knowledge_service=None))
 
+            _u = AuthenticatedUser(id="google:test", email="test@example.com", name="Test")
             # Bad MIME type -> 400
             with self.assertRaises(HTTPException) as mime_ctx:
                 await predict_plant_disease(
                     req,
                     _FakeUploadFile(_make_image_bytes(), filename="doc.pdf", content_type="application/pdf"),
+                    user=_u,
                 )
             self.assertEqual(mime_ctx.exception.status_code, 400)
 
             # Invalid corrupt bytes -> 400
             with self.assertRaises(HTTPException) as corrupt_ctx:
-                await predict_plant_disease(req, _FakeUploadFile(b"not an image"))
+                await predict_plant_disease(req, _FakeUploadFile(b"not an image"), user=_u)
             self.assertEqual(corrupt_ctx.exception.status_code, 400)
 
             # Too-small image -> 400
             with self.assertRaises(HTTPException) as small_ctx:
-                await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(size=(64, 64))))
+                await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(size=(64, 64))), user=_u)
             self.assertEqual(small_ctx.exception.status_code, 400)
 
             # Valid image -> structured Gemini assessment JSON
-            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(), filename="tomato.png"))
+            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(), filename="tomato.png"), user=_u)
             self.assertEqual(res["message"], "Assessment completed successfully")
             self.assertEqual(res["filename"], "tomato.png")
             self.assertEqual(res["provider"], "gemini_vision")
