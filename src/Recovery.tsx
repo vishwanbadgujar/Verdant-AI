@@ -32,7 +32,7 @@ import {
   type ProgressionComparison,
   type VisualMetrics,
 } from "./api";
-import { Head, Modal, Upload, Empty, Section } from "./UI";
+import { Head, Modal, Upload, Empty, Section, SafeImage } from "./UI";
 
 export const API_JOURNEY_PREFIX = "api:";
 
@@ -602,11 +602,13 @@ export default function Recovery() {
                 href={"#journey/" + formatApiJourneyRouteId(j.id)}
                 key={j.id}
               >
-                <img
+                <SafeImage
                   className="feature"
                   src={backendCardImage(j)}
                   crossOrigin="use-credentials"
+                  loading="lazy"
                   alt={`${j.baseline_crop} · ${j.baseline_disease}`}
+                  fallbackLabel="Image unavailable"
                 />
                 <div className="row wrap" style={{ gap: 6 }}>
                   <span className="badge">Saved</span>
@@ -1133,15 +1135,17 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
             hasFollowUp && latestObs ? (
               <>
                 <div className={"compare " + (side ? "side" : "")}>
-                  <img
+                  <SafeImage
                     src={resolveApiUrl(baselineObs.scan.image_url)}
                     crossOrigin="use-credentials"
                     alt="Baseline scan"
+                    fallbackLabel="Image unavailable"
                   />
-                  <img
+                  <SafeImage
                     src={resolveApiUrl(latestObs.scan.image_url)}
                     crossOrigin="use-credentials"
                     alt="Latest follow-up scan"
+                    fallbackLabel="Image unavailable"
                     style={side ? {} : { clipPath: `inset(0 0 0 ${pos}%)` }}
                   />
                   {!side && (
@@ -1165,11 +1169,12 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
               </>
             ) : (
               <>
-                <img
+                <SafeImage
                   className="feature"
                   src={resolveApiUrl(baselineObs.scan.image_url)}
                   crossOrigin="use-credentials"
                   alt="Baseline scan"
+                  fallbackLabel="Image unavailable"
                 />
                 <small>
                   Baseline recorded {formatIsoDate(baselineObs.observed_at)} · Add a follow-up scan
@@ -1297,11 +1302,13 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
           return (
             <div className="inset stack" key={obs.id} style={{ gap: 8 }}>
               <div className="row wrap" style={{ gap: 12, alignItems: "flex-start" }}>
-                <img
+                <SafeImage
                   src={resolveApiUrl(obs.scan.image_url)}
                   crossOrigin="use-credentials"
+                  loading="lazy"
                   className="thumb"
                   alt={obs.role === "baseline" ? "Baseline leaf photo" : "Follow-up leaf photo"}
+                  fallbackLabel="Image unavailable"
                 />
                 <div className="stack" style={{ gap: 4, flex: 1 }}>
                   <div className="row wrap" style={{ gap: 6 }}>

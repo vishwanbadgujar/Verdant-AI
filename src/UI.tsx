@@ -1,6 +1,13 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ChevronRight, ArrowRight, Leaf } from "lucide-react";
-import type { ReactNode } from "react";
+import { X, ChevronRight, ArrowRight, Leaf, Sprout } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type HTMLAttributeReferrerPolicy,
+  type ReactNode,
+} from "react";
 import { useApp, status, statuses, photo } from "./store";
 export function Brand() {
   return (
@@ -79,6 +86,89 @@ export function Empty({ children }: { children: ReactNode }) {
       <Leaf />
       {children}
     </div>
+  );
+}
+
+/**
+ * Reliable image component preserving layout classes/styles while showing a
+ * subtle loading placeholder and a Leaf/Sprout fallback on load failure.
+ * Keeps DOM structure flat when rendering <img> so existing CSS selectors
+ * (.shot img, .compare img, .record img, .avatar) remain intact.
+ */
+export function SafeImage({
+  src,
+  alt = "",
+  className = "",
+  style,
+  crossOrigin,
+  referrerPolicy,
+  loading,
+  fallbackIcon = "leaf",
+  fallbackLabel,
+  iconSize,
+}: {
+  src?: string | null;
+  alt?: string;
+  className?: string;
+  style?: CSSProperties;
+  crossOrigin?: "anonymous" | "use-credentials" | "";
+  referrerPolicy?: HTMLAttributeReferrerPolicy;
+  loading?: "lazy" | "eager";
+  fallbackIcon?: "leaf" | "sprout";
+  fallbackLabel?: string;
+  iconSize?: number;
+}) {
+  const cleanSrc = typeof src === "string" && src.trim() ? src.trim() : "";
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [state, setState] = useState<"loading" | "loaded" | "error">(
+    cleanSrc ? "loading" : "error",
+  );
+
+  useEffect(() => {
+    if (!cleanSrc) {
+      setState("error");
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete) {
+      setState(el.naturalWidth > 0 ? "loaded" : "error");
+      return;
+    }
+    setState("loading");
+  }, [cleanSrc]);
+
+  if (!cleanSrc || state === "error") {
+    const FallbackIcon = fallbackIcon === "sprout" ? Sprout : Leaf;
+    const isThumb = className.includes("thumb") || className.includes("avatar");
+    const size = iconSize ?? (isThumb ? 18 : 30);
+    return (
+      <span
+        className={`${className} safe-img-fallback`.trim()}
+        style={style}
+        role="img"
+        aria-label={alt || fallbackLabel || "Image unavailable"}
+        title={fallbackLabel || alt || "Image unavailable"}
+      >
+        <FallbackIcon size={size} aria-hidden="true" />
+        {fallbackLabel && !isThumb && <small>{fallbackLabel}</small>}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      ref={imgRef}
+      src={cleanSrc}
+      alt={alt}
+      className={`${className}${state === "loading" ? " safe-img-loading" : ""}`.trim()}
+      style={style}
+      crossOrigin={crossOrigin}
+      referrerPolicy={referrerPolicy}
+      loading={loading}
+      decoding="async"
+      onLoad={() => setState("loaded")}
+      onError={() => setState("error")}
+    />
   );
 }
 export function Modal({

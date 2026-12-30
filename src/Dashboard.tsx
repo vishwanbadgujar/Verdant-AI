@@ -23,7 +23,7 @@ import {
   type BackendPlant,
   type BackendScan,
 } from "./api";
-import { Empty, Head, Section } from "./UI";
+import { Empty, Head, SafeImage, Section } from "./UI";
 import { formatApiPlantRouteId, getScanVerificationBadge } from "./Plants";
 import { Tasks } from "./Calendar";
 
@@ -324,10 +324,13 @@ export default function Dashboard() {
                   >
                     <div className="shot">
                       {p.cover_image_url ? (
-                        <img
+                        <SafeImage
                           src={resolveApiUrl(p.cover_image_url)}
                           crossOrigin="use-credentials"
+                          loading="lazy"
                           alt={p.name}
+                          fallbackLabel="Image unavailable"
+                          style={{ width: "100%", height: "100%" }}
                         />
                       ) : (
                         <div className="row" style={{ height: "100%", justifyContent: "center" }}>
@@ -397,11 +400,13 @@ export default function Dashboard() {
                       style={{ gap: 12 }}
                     >
                       <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                        <img
+                        <SafeImage
                           className="thumb"
                           src={resolveApiUrl(scan.image_url)}
                           crossOrigin="use-credentials"
+                          loading="lazy"
                           alt={diagnosisLabel}
+                          fallbackLabel="Image unavailable"
                         />
                         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                           <strong>{plantLabel}</strong>

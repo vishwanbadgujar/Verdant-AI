@@ -51,7 +51,7 @@ import {
   type BackendPlant,
   type BackendScan,
 } from "./api";
-import { Brand, Empty, Modal } from "./UI";
+import { Brand, Empty, Modal, SafeImage } from "./UI";
 import Dashboard from "./Dashboard";
 import Plants, { formatApiPlantRouteId } from "./Plants";
 import Scanner, { resetScannerMemory } from "./Scanner";
@@ -210,7 +210,13 @@ function Shell({ health }: { health: BackendHealthState }) {
   const profile = (
     <>
       {displayAvatar ? (
-        <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+        <SafeImage
+          className="avatar"
+          src={displayAvatar}
+          alt=""
+          referrerPolicy="no-referrer"
+          fallbackIcon="sprout"
+        />
       ) : (
         <span className="icon">
           <Sprout size={18} />
@@ -348,7 +354,13 @@ function Shell({ health }: { health: BackendHealthState }) {
             </button>
             <button aria-label="Account" onClick={() => show("Account")}>
               {displayAvatar ? (
-                <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+                <SafeImage
+                  className="avatar"
+                  src={displayAvatar}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  fallbackIcon="sprout"
+                />
               ) : (
                 <span className="icon">
                   <Sprout size={18} />

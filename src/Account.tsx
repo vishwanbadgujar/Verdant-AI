@@ -2,7 +2,7 @@ import Input from "./components/ui/input";
 import { useState } from "react";
 import { LogOut, Sprout } from "lucide-react";
 import { useApp, disclaimer } from "./store";
-import { Head, Empty } from "./UI";
+import { Head, Empty, SafeImage } from "./UI";
 
 const faq = [
   [
@@ -99,11 +99,12 @@ export default function Account() {
             <h2>Google Account</h2>
             <div className="row" style={{ gap: 12 }}>
               {authUser?.picture ? (
-                <img
+                <SafeImage
                   className="avatar"
                   src={authUser.picture}
                   alt={authUser.name}
                   referrerPolicy="no-referrer"
+                  fallbackIcon="sprout"
                 />
               ) : (
                 <span className="icon">

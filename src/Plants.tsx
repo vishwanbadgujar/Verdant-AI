@@ -30,7 +30,7 @@ import {
   type BackendPlantUpdateInput,
   type BackendScan,
 } from "./api";
-import { Head, Section, Modal, Empty } from "./UI";
+import { Head, Section, Modal, Empty, SafeImage } from "./UI";
 
 export const API_PLANT_PREFIX = "api:";
 
@@ -193,10 +193,13 @@ function BackendPlantCards({ plants, list = false }: { plants: BackendPlant[]; l
         >
           <div className="shot">
             {p.cover_image_url ? (
-              <img
+              <SafeImage
                 src={resolveApiUrl(p.cover_image_url)}
                 crossOrigin="use-credentials"
+                loading="lazy"
                 alt={p.name}
+                fallbackLabel="Image unavailable"
+                style={{ width: "100%", height: "100%" }}
               />
             ) : (
               <div
@@ -468,11 +471,12 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
       <div className="split">
         <section className="panel">
           {activePhoto ? (
-            <img
+            <SafeImage
               className="feature"
               src={activePhoto}
               crossOrigin="use-credentials"
               alt={plant.name}
+              fallbackLabel="Image unavailable"
             />
           ) : (
             <div
@@ -498,11 +502,13 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
                 const url = resolveApiUrl(scan.image_url);
                 return (
                   <button key={`scan-${scan.id}`} type="button" onClick={() => setPic(url)}>
-                    <img
+                    <SafeImage
                       className="thumb"
                       alt="Plant scan photo"
                       src={url}
                       crossOrigin="use-credentials"
+                      loading="lazy"
+                      fallbackLabel="Image unavailable"
                     />
                   </button>
                 );
@@ -561,11 +567,13 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
             const verification = getScanVerificationBadge(scan);
             return (
               <div className="row record" key={scan.id} style={{ gap: 12 }}>
-                <img
+                <SafeImage
                   src={resolveApiUrl(scan.image_url)}
                   crossOrigin="use-credentials"
+                  loading="lazy"
                   className="thumb"
                   alt={scan.disease_name || scan.prediction_status}
+                  fallbackLabel="Image unavailable"
                 />
                 <div className="stack" style={{ gap: 2, flex: 1 }}>
                   <strong>
@@ -758,11 +766,13 @@ function DiagnosisHistoryView() {
               : "Inconclusive / unverified screening";
             const content = (
               <>
-                <img
+                <SafeImage
                   src={resolveApiUrl(scan.image_url)}
                   crossOrigin="use-credentials"
+                  loading="lazy"
                   className="thumb"
                   alt={conditionLabel}
+                  fallbackLabel="Image unavailable"
                 />
                 <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
                   <strong>{titleLabel}</strong>
