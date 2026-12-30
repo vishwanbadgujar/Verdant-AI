@@ -39,7 +39,7 @@ from app.api.knowledge import list_supported_class_metadata  # noqa: E402
 from app.api.scan import predict_plant_disease, validate_plant_image  # noqa: E402
 from app.main import app, health_check, lifespan  # noqa: E402
 from app.services.care_knowledge_service import (  # noqa: E402
-    DEFAULT_CLASS_MAP_PATH,
+    DEFAULT_CLASS_MAP,
     DEFAULT_KB_PATH,
     CareKnowledgeLoadError,
     CareKnowledgeService,
@@ -124,7 +124,7 @@ class _FixedLogitsModel(nn.Module):
 
 def _create_fake_model_dir(root: Path) -> tuple[Path, Path]:
     root.mkdir(parents=True, exist_ok=True)
-    cmap = json.loads(DEFAULT_CLASS_MAP_PATH.read_text(encoding="utf-8"))
+    cmap = dict(DEFAULT_CLASS_MAP)
     map_path = root / "class_to_index.json"
     map_path.write_text(json.dumps(cmap), encoding="utf-8")
     ckpt_path = root / "best_model.pt"
@@ -183,7 +183,7 @@ def _eligible_prediction(class_name: str) -> dict:
 
 
 def _load_real_kb() -> CareKnowledgeService:
-    svc = CareKnowledgeService(kb_path=DEFAULT_KB_PATH, class_map_path=DEFAULT_CLASS_MAP_PATH)
+    svc = CareKnowledgeService(kb_path=DEFAULT_KB_PATH)
     svc.load()
     return svc
 
@@ -193,10 +193,10 @@ class TestKnowledgeBaseSchemaAndSafety(unittest.TestCase):
 
     def test_all_15_classes_loaded_and_match_canonical_mapping(self) -> None:
         svc = _load_real_kb()
-        class_map = json.loads(DEFAULT_CLASS_MAP_PATH.read_text(encoding="utf-8"))
+        self.assertIsNone(svc.class_map_path)
         self.assertTrue(svc.is_loaded)
         self.assertEqual(len(svc.entries), 15)
-        self.assertEqual(set(svc.entries.keys()), set(class_map.keys()))
+        self.assertEqual(set(svc.entries.keys()), set(DEFAULT_CLASS_MAP.keys()))
         for cls_name, entry in svc.entries.items():
             self.assertEqual((entry["plant_name"], entry["disease_name"]), HUMAN_READABLE_LABELS[cls_name])
             self.assertTrue(entry["regional_note"])
@@ -279,13 +279,13 @@ class TestStartupValidationErrors(unittest.TestCase):
             content = payload if isinstance(payload, str) else json.dumps(payload)
             p.write_text(content, encoding="utf-8")
             with self.assertRaises(CareKnowledgeLoadError) as ctx:
-                CareKnowledgeService(kb_path=p, class_map_path=DEFAULT_CLASS_MAP_PATH).load()
+                CareKnowledgeService(kb_path=p).load()
             self.assertIn(expected_substr, str(ctx.exception))
 
     def test_missing_file_and_bad_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(CareKnowledgeLoadError):
-                CareKnowledgeService(kb_path=Path(tmp) / "missing.json", class_map_path=DEFAULT_CLASS_MAP_PATH).load()
+                CareKnowledgeService(kb_path=Path(tmp) / "missing.json").load()
         self._assert_fails("{not json", "parse knowledge base")
 
     def test_missing_and_extra_classes(self) -> None:
@@ -494,14 +494,12 @@ class TestApiAndHealthIntegration(unittest.TestCase):
 
     def test_lifespan_kb_failure_preserves_health_and_validate(self) -> None:
         async def _run() -> None:
-            with (
-                patch("app.main.PlantDiseaseInferenceService.load"),
-                patch("app.main.CareKnowledgeService.load", side_effect=CareKnowledgeLoadError("kb corrupt")),
-            ):
+            with patch("app.main.CareKnowledgeService.load", side_effect=CareKnowledgeLoadError("kb corrupt")):
                 async with lifespan(app):
                     h = health_check()
-                    self.assertIn("model_loaded", h)
-                    self.assertIn("ood_available", h)
+                    self.assertEqual(h["provider"], "gemini_vision")
+                    self.assertIn("gemini_configured", h)
+                    self.assertIn("scanner_ready", h)
                     self.assertFalse(h["kb_loaded"])
                     self.assertIsNone(h["kb_version"])
                     self.assertIn("kb corrupt", h["kb_error"])
@@ -514,82 +512,90 @@ class TestApiAndHealthIntegration(unittest.TestCase):
     def test_predict_endpoint_gates_care_guidance_and_preserves_existing_fields(self) -> None:
         async def _run() -> None:
             kb = _load_real_kb()
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                ckpt_path, map_path = _create_fake_model_dir(root)
-                rmd_path = _create_fake_rmd_artifact(root / "rmd.npz", rmd_thr_99=-100.0)
 
-                # 1. Eligible in-distribution above-threshold prediction.
-                elig_logits = [-2.0] * 15
-                elig_logits[6] = 6.0  # Tomato___Early_blight
-                with (
-                    patch("app.services.inference_service.build_efficientnet_b0", return_value=_FixedLogitsModel(elig_logits)),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    inf = PlantDiseaseInferenceService(
-                        model_path=ckpt_path, class_map_path=map_path, device="cpu", ood_artifact_path=rmd_path
-                    )
-                    inf.load()
-                    req = _FakeRequest(SimpleNamespace(inference_service=inf, inference_error=None, care_knowledge_service=kb))
-                    res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()))
+            class _FakeGemini:
+                def __init__(self, result: dict) -> None:
+                    self.is_configured = True
+                    self._result = result
 
-                for key in (
-                    "message", "filename", "prediction_status", "diagnosis_available",
-                    "predicted_class", "plant_name", "disease_name", "confidence_percent",
-                    "top_k", "uncertainty", "ood", "inference_time_ms", "model",
-                    "image_quality", "care_guidance",
-                ):
-                    self.assertIn(key, res)
-                self.assertTrue(res["care_guidance"]["available"])
-                self.assertEqual(res["care_guidance"]["class_name"], "Tomato___Early_blight")
+                def analyze_image(self, _bytes: bytes) -> dict:
+                    return dict(self._result)
 
-                # 2. Uncertain prediction -> withheld.
-                unc_logits = [0.0] * 15
-                with (
-                    patch("app.services.inference_service.build_efficientnet_b0", return_value=_FixedLogitsModel(unc_logits)),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    inf_unc = PlantDiseaseInferenceService(
-                        model_path=ckpt_path, class_map_path=map_path, device="cpu", ood_artifact_path=rmd_path
-                    )
-                    inf_unc.load()
-                    req_unc = _FakeRequest(SimpleNamespace(inference_service=inf_unc, inference_error=None, care_knowledge_service=kb))
-                    res_unc = await predict_plant_disease(req_unc, _FakeUploadFile(_make_image_bytes()))
-                self.assertFalse(res_unc["care_guidance"]["available"])
-                self.assertEqual(res_unc["care_guidance"]["reason"], "uncertain_prediction")
+            def _gem_res(**overrides) -> dict:
+                base = {
+                    "provider": "gemini_vision",
+                    "assessment_status": "assessed",
+                    "prediction_status": "above_threshold",
+                    "diagnosis_available": True,
+                    "is_plant_leaf": True,
+                    "plant_name": "Tomato",
+                    "possible_species": "Solanum lycopersicum",
+                    "crop_type": "Vegetable crop",
+                    "visible_symptoms": ["Dark concentric spots"],
+                    "possible_condition": "Early Blight",
+                    "disease_name": "Early Blight",
+                    "predicted_class": "Tomato___Early_blight",
+                    "matched_kb_class": "Tomato___Early_blight",
+                    "is_healthy": False,
+                    "certainty": "high",
+                    "explanation": "Visible concentric lesions consistent with early blight.",
+                    "image_quality_sufficient": True,
+                    "quality_issues": [],
+                    "inconclusive": False,
+                    "retake_guidance": None,
+                    "treatment_text_blocked": False,
+                    "confidence_percent": None,
+                    "top_k": [],
+                    "uncertainty": {"status": "above_threshold", "is_uncertain": False, "certainty": "high", "threshold": None, "threshold_type": "qualitative_gemini_certainty", "note": "Qualitative"},
+                    "inference_time_ms": 12.0,
+                    "model": {"arch": "gemini_vision (gemini-3.5-flash-lite)", "provider": "gemini_vision", "num_classes": 0, "device": "cloud_api"},
+                }
+                base.update(overrides)
+                return base
 
-                # 3. OOD prediction -> withheld.
-                with (
-                    patch(
-                        "app.services.inference_service.build_efficientnet_b0",
-                        return_value=_FixedLogitsModel(elig_logits, embedding=[5.0] * 1280),
-                    ),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    inf_ood = PlantDiseaseInferenceService(
-                        model_path=ckpt_path, class_map_path=map_path, device="cpu", ood_artifact_path=rmd_path
-                    )
-                    inf_ood.load()
-                    req_ood = _FakeRequest(SimpleNamespace(inference_service=inf_ood, inference_error=None, care_knowledge_service=kb))
-                    res_ood = await predict_plant_disease(req_ood, _FakeUploadFile(_make_image_bytes()))
-                self.assertFalse(res_ood["care_guidance"]["available"])
-                self.assertEqual(res_ood["care_guidance"]["reason"], "out_of_distribution")
+            # 1. Eligible Gemini assessment matching verified KB entry.
+            req = _FakeRequest(SimpleNamespace(gemini_service=_FakeGemini(_gem_res()), gemini_error=None, care_knowledge_service=kb))
+            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()))
+            for key in (
+                "message", "filename", "provider", "assessment_status", "prediction_status",
+                "diagnosis_available", "predicted_class", "plant_name", "disease_name",
+                "confidence_percent", "uncertainty", "inference_time_ms", "model",
+                "image_quality", "care_guidance",
+            ):
+                self.assertIn(key, res)
+            self.assertIsNone(res["confidence_percent"])
+            self.assertTrue(res["care_guidance"]["available"])
+            self.assertEqual(res["care_guidance"]["class_name"], "Tomato___Early_blight")
 
-                # 4. OOD unavailable -> withheld even though prediction_status is above_threshold!
-                with (
-                    patch("app.services.inference_service.build_efficientnet_b0", return_value=_FixedLogitsModel(elig_logits)),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    inf_no_ood = PlantDiseaseInferenceService(
-                        model_path=ckpt_path, class_map_path=map_path, device="cpu", ood_artifact_path=root / "missing.npz"
-                    )
-                    inf_no_ood.load()
-                    req_no_ood = _FakeRequest(SimpleNamespace(inference_service=inf_no_ood, inference_error=None, care_knowledge_service=kb))
-                    res_no_ood = await predict_plant_disease(req_no_ood, _FakeUploadFile(_make_image_bytes()))
-                self.assertEqual(res_no_ood["prediction_status"], "above_threshold")
-                self.assertFalse(res_no_ood["ood"]["available"])
-                self.assertFalse(res_no_ood["care_guidance"]["available"])
-                self.assertEqual(res_no_ood["care_guidance"]["reason"], "ood_screening_unavailable")
+            # 2. Inconclusive assessment -> withheld.
+            req_unc = _FakeRequest(SimpleNamespace(
+                gemini_service=_FakeGemini(_gem_res(assessment_status="inconclusive", prediction_status="uncertain", diagnosis_available=False, inconclusive=True, certainty="low")),
+                gemini_error=None,
+                care_knowledge_service=kb,
+            ))
+            res_unc = await predict_plant_disease(req_unc, _FakeUploadFile(_make_image_bytes()))
+            self.assertFalse(res_unc["care_guidance"]["available"])
+            self.assertEqual(res_unc["care_guidance"]["reason"], "inconclusive_prediction")
+
+            # 3. Non-plant image -> withheld.
+            req_np = _FakeRequest(SimpleNamespace(
+                gemini_service=_FakeGemini(_gem_res(assessment_status="non_plant", prediction_status="out_of_distribution", diagnosis_available=False, is_plant_leaf=False, predicted_class=None, matched_kb_class=None)),
+                gemini_error=None,
+                care_knowledge_service=kb,
+            ))
+            res_np = await predict_plant_disease(req_np, _FakeUploadFile(_make_image_bytes()))
+            self.assertFalse(res_np["care_guidance"]["available"])
+            self.assertEqual(res_np["care_guidance"]["reason"], "non_plant_image")
+
+            # 4. Unknown plant with no verified KB entry -> withheld cleanly.
+            req_unk = _FakeRequest(SimpleNamespace(
+                gemini_service=_FakeGemini(_gem_res(plant_name="Rose", possible_condition="Black Spot", disease_name="Black Spot", predicted_class=None, matched_kb_class=None)),
+                gemini_error=None,
+                care_knowledge_service=kb,
+            ))
+            res_unk = await predict_plant_disease(req_unk, _FakeUploadFile(_make_image_bytes()))
+            self.assertFalse(res_unk["care_guidance"]["available"])
+            self.assertEqual(res_unk["care_guidance"]["reason"], "no_verified_kb_entry")
 
         asyncio.run(_run())
 

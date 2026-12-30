@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS scans (
   model_num_classes           INTEGER NOT NULL,
   model_device                TEXT NOT NULL,
   inference_time_ms           REAL NOT NULL,
+  analysis_json               TEXT,
   captured_at                 TEXT NOT NULL,
   created_at                  TEXT NOT NULL,
   CHECK (
@@ -240,6 +241,11 @@ def _row_to_scan_public(row: sqlite3.Row) -> dict[str, Any]:
             "device": row["model_device"],
         },
         "inference_time_ms": row["inference_time_ms"],
+        "analysis": (
+            json.loads(row["analysis_json"])
+            if "analysis_json" in row.keys() and row["analysis_json"] is not None
+            else None
+        ),
         "captured_at": row["captured_at"],
         "created_at": row["created_at"],
     }
@@ -347,10 +353,16 @@ class RecoveryRepository:
             conn.close()
 
     def initialize(self) -> None:
-        """Create schema and verify database integrity."""
+        """Create schema, apply non-destructive additive columns, and verify integrity."""
         conn = self._connect()
         try:
             conn.executescript(SCHEMA_SQL)
+            cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(scans);").fetchall()
+            }
+            if "analysis_json" not in cols:
+                conn.execute("ALTER TABLE scans ADD COLUMN analysis_json TEXT;")
             self.is_initialized = True
         finally:
             conn.close()
@@ -625,7 +637,7 @@ class RecoveryRepository:
               care_guidance_kb_version,
               visual_metrics_json, visual_metrics_version, image_quality_json,
               model_arch, model_num_classes, model_device, inference_time_ms,
-              captured_at, created_at
+              analysis_json, captured_at, created_at
             ) VALUES (
               ?, ?, ?, ?, ?, ?,
               ?, ?, ?,
@@ -637,7 +649,7 @@ class RecoveryRepository:
               ?,
               ?, ?, ?,
               ?, ?, ?, ?,
-              ?, ?
+              ?, ?, ?
             );
             """,
             (
@@ -677,6 +689,11 @@ class RecoveryRepository:
                 scan_data["model_num_classes"],
                 scan_data["model_device"],
                 scan_data["inference_time_ms"],
+                (
+                    json.dumps(scan_data["analysis"])
+                    if scan_data.get("analysis") is not None
+                    else None
+                ),
                 scan_data["captured_at"],
                 scan_data["created_at"],
             ),
@@ -737,16 +754,33 @@ class RecoveryRepository:
 
             # Independent repository-layer baseline eligibility assertions.
             predicted_class = scan_data.get("predicted_class")
-            if (
-                scan_data.get("ood_available") is not True
-                or scan_data.get("ood_status") != "in_distribution"
-                or scan_data.get("ood_is_ood") is not False
-                or scan_data.get("ood_score") is None
-                or scan_data.get("ood_threshold") is None
-            ):
-                raise ConsistencyError(
-                    "Baseline scan must pass in-distribution OOD screening."
-                )
+            analysis = scan_data.get("analysis") if isinstance(scan_data.get("analysis"), dict) else None
+            is_gemini_scan = (
+                analysis is not None and analysis.get("provider") == "gemini_vision"
+            )
+            if is_gemini_scan:
+                assert analysis is not None
+                if (
+                    analysis.get("is_plant_leaf") is not True
+                    or analysis.get("image_quality_sufficient") is not True
+                    or analysis.get("inconclusive") is True
+                    or analysis.get("assessment_status") != "assessed"
+                    or analysis.get("certainty") not in ("high", "medium")
+                ):
+                    raise ConsistencyError(
+                        "Gemini baseline scan must be an adequate, conclusive plant leaf assessment."
+                    )
+            else:
+                if (
+                    scan_data.get("ood_available") is not True
+                    or scan_data.get("ood_status") != "in_distribution"
+                    or scan_data.get("ood_is_ood") is not False
+                    or scan_data.get("ood_score") is None
+                    or scan_data.get("ood_threshold") is None
+                ):
+                    raise ConsistencyError(
+                        "Baseline scan must pass in-distribution OOD screening."
+                    )
             if (
                 scan_data.get("prediction_status") != "above_threshold"
                 or scan_data.get("diagnosis_available") is not True

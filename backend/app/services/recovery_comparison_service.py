@@ -156,6 +156,7 @@ class ObservationMetadata:
     is_ood: bool | None = None
     is_uncertain: bool | None = None
     leaf_continuity: str | None = None
+    provider: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,6 +373,12 @@ def _validate_metrics_usable(metrics: Any, role: str) -> tuple[bool, list[str]]:
 def _is_ood_meta(meta: ObservationMetadata | None) -> bool:
     if meta is None:
         return False
+    if meta.provider == "gemini_vision":
+        return (
+            meta.prediction_status == "out_of_distribution"
+            or meta.ood_status == "out_of_distribution"
+            or meta.is_ood is True
+        )
     return (
         meta.prediction_status == "out_of_distribution"
         or meta.ood_status == "out_of_distribution"
@@ -386,15 +393,17 @@ def _check_meta_eligibility(meta: ObservationMetadata | None, role: str) -> tupl
         return False, []
 
     reasons: list[str] = []
-    # OOD screening unavailable or unverified blocks trend claims.
-    if (
-        meta.ood_available is False
-        or meta.ood_status == "unavailable"
-        or meta.ood_available is not True
-        or meta.ood_status != "in_distribution"
-        or meta.is_ood is not False
-    ):
-        reasons.append(f"{role}_ood_screening_unavailable")
+    # Gemini Vision observations do not use EfficientNet RMD OOD vectors.
+    # For non-Gemini (legacy RMD) observations, require verified in-distribution screening.
+    if meta.provider != "gemini_vision":
+        if (
+            meta.ood_available is False
+            or meta.ood_status == "unavailable"
+            or meta.ood_available is not True
+            or meta.ood_status != "in_distribution"
+            or meta.is_ood is not False
+        ):
+            reasons.append(f"{role}_ood_screening_unavailable")
 
     # Uncertain predictions never produce improvement or deterioration states.
     if (

@@ -141,13 +141,84 @@ class _FakeUploadFile:
         return self._data
 
 
-class _FakeInference:
+class _FakeGemini:
     def __init__(self, payload: dict) -> None:
-        self.is_loaded = True
+        self.is_configured = True
         self._payload = payload
 
-    def predict(self, image_bytes: bytes, top_k: int = 3) -> dict:
-        return self._payload
+    def analyze_image(self, image_bytes: bytes) -> dict:
+        raw = self._payload
+        ood_status = (raw.get("ood") or {}).get("status")
+        if ood_status == "out_of_distribution":
+            return {
+                "provider": "gemini_vision",
+                "assessment_status": "non_plant",
+                "prediction_status": "out_of_distribution",
+                "diagnosis_available": False,
+                "is_plant_leaf": False,
+                "plant_name": None,
+                "possible_species": None,
+                "crop_type": None,
+                "visible_symptoms": [],
+                "possible_condition": None,
+                "disease_name": None,
+                "predicted_class": None,
+                "matched_kb_class": None,
+                "is_healthy": None,
+                "certainty": "high",
+                "explanation": "Not a plant leaf.",
+                "image_quality_sufficient": True,
+                "quality_issues": [],
+                "inconclusive": False,
+                "retake_guidance": None,
+                "treatment_text_blocked": False,
+                "confidence_percent": None,
+                "top_k": [],
+                "uncertainty": {"status": "out_of_distribution", "is_uncertain": True, "certainty": "high", "threshold": None, "threshold_type": "qualitative_gemini_certainty", "note": "Non-plant"},
+                "inference_time_ms": 10.0,
+                "model": {"arch": "gemini_vision (gemini-3.5-flash-lite)", "provider": "gemini_vision", "num_classes": 0, "device": "cloud_api"},
+            }
+        is_uncertain = (
+            raw.get("prediction_status") == "uncertain"
+            or (raw.get("uncertainty") or {}).get("is_uncertain") is True
+            or ood_status == "unavailable"
+        )
+        certainty = "low" if is_uncertain else "high"
+        return {
+            "provider": "gemini_vision",
+            "assessment_status": "inconclusive" if is_uncertain else "assessed",
+            "prediction_status": "uncertain" if is_uncertain else "above_threshold",
+            "diagnosis_available": not is_uncertain,
+            "is_plant_leaf": True,
+            "plant_name": raw.get("plant_name"),
+            "possible_species": None,
+            "crop_type": raw.get("plant_name"),
+            "visible_symptoms": [],
+            "possible_condition": raw.get("disease_name"),
+            "disease_name": raw.get("disease_name"),
+            "predicted_class": raw.get("predicted_class"),
+            "matched_kb_class": raw.get("predicted_class") if not is_uncertain else None,
+            "is_healthy": raw.get("is_healthy"),
+            "certainty": certainty,
+            "explanation": "Mock Gemini assessment.",
+            "image_quality_sufficient": True,
+            "quality_issues": [],
+            "inconclusive": is_uncertain,
+            "retake_guidance": "Retake photo." if is_uncertain else None,
+            "treatment_text_blocked": False,
+            "confidence_percent": None,
+            "top_k": [],
+            "uncertainty": {
+                "status": "uncertain" if is_uncertain else "above_threshold",
+                "is_uncertain": is_uncertain,
+                "certainty": certainty,
+                "threshold": None,
+                "threshold_type": "qualitative_gemini_certainty",
+                "note": "Qualitative assessment.",
+            },
+            "inference_time_ms": 12.0,
+            "model": {"arch": "gemini_vision (gemini-3.5-flash-lite)", "provider": "gemini_vision", "num_classes": 0, "device": "cloud_api"},
+        }
 
 
 class _FakeRequest:
@@ -173,7 +244,8 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                 recovery_service=rec,
                 recovery_error=None,
                 care_knowledge_service=kb,
-                inference_service=_FakeInference(inf_payload),
+                gemini_service=_FakeGemini(inf_payload),
+                gemini_error=None,
             )
         )
 
@@ -344,7 +416,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                 self.assertEqual(fu_unc["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertFalse(fu_unc["care_guidance"]["available"])
 
-                # 5. OOD-unavailable follow-up -> stored unverified, care withheld, inconclusive.
+                # 5. Low-certainty / unverified follow-up -> stored unverified, care withheld, inconclusive.
                 with patch(
                     "app.services.recovery_service.analyze_leaf_image_bytes",
                     return_value=_metrics_ok(disc=4.0, green=0.93, lesions=1),
@@ -359,7 +431,7 @@ class TestRecoveryApiIntegration(unittest.TestCase):
                         same_leaf_confirmed=None,
                         idempotency_key=None,
                     )
-                self.assertEqual(fu_no_ood["observation"]["eligibility_status"], "unverified_ood_unavailable")
+                self.assertEqual(fu_no_ood["observation"]["eligibility_status"], "unverified_uncertain")
                 self.assertEqual(fu_no_ood["comparison_vs_baseline"]["status"], "inconclusive")
                 self.assertFalse(fu_no_ood["care_guidance"]["available"])
 
@@ -621,14 +693,14 @@ class TestRecoveryApiIntegration(unittest.TestCase):
     def test_lifespan_db_failure_exposes_health_fields_and_preserves_validate(self) -> None:
         async def _run() -> None:
             with (
-                patch("app.main.PlantDiseaseInferenceService.load"),
                 patch("app.main.CareKnowledgeService.load"),
                 patch("app.main.RecoveryRepository.initialize", side_effect=sqlite3.OperationalError("locked")),
             ):
                 async with lifespan(app):
                     h = health_check()
-                    self.assertIn("model_loaded", h)
-                    self.assertIn("ood_available", h)
+                    self.assertEqual(h["provider"], "gemini_vision")
+                    self.assertIn("gemini_configured", h)
+                    self.assertIn("scanner_ready", h)
                     self.assertIn("kb_loaded", h)
                     self.assertFalse(h["db_ready"])
                     self.assertIn("locked", h["db_error"])

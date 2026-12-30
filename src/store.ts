@@ -2,6 +2,8 @@ import { createContext, useContext } from "react";
 import { toast } from "sonner";
 import type {
   CareGuidance,
+  GeminiAssessmentStatus,
+  GeminiCertainty,
   ImageQualityInfo,
   ModelInfo,
   OodInfo,
@@ -40,13 +42,28 @@ export type Scan = {
   confidence: number;
   score: number;
   isRealPrediction?: boolean;
+  provider?: string;
+  assessmentStatus?: GeminiAssessmentStatus | string;
+  isPlantLeaf?: boolean;
   predictionStatus?: PredictionStatus;
   diagnosisAvailable?: boolean;
   supportedCrops?: string[];
   predictedClass?: string;
+  matchedKbClass?: string | null;
   plantName?: string;
+  possibleSpecies?: string | null;
+  cropType?: string | null;
+  visibleSymptoms?: string[];
+  possibleCondition?: string | null;
   diseaseName?: string;
   isHealthy?: boolean;
+  certainty?: GeminiCertainty;
+  explanation?: string;
+  imageQualitySufficient?: boolean;
+  qualityIssues?: string[];
+  inconclusive?: boolean;
+  retakeGuidance?: string | null;
+  treatmentTextBlocked?: boolean;
   topK?: TopKPrediction[];
   uncertainty?: UncertaintyInfo;
   ood?: OodInfo;

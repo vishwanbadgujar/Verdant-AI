@@ -1,8 +1,9 @@
-"""Orchestration service for VERDANT AI Phase 3B recovery journeys.
+"""Orchestration service for VERDANT AI recovery journeys.
 
-Coordinates existing image validation, real EfficientNet-B0 + RMD OOD inference,
-strict care-KB gating, Phase 1 OpenCV visual metrics, Phase 3A visual progression
-comparison, atomic local-disk image storage, and SQLite persistence.
+Coordinates existing image validation, Gemini Vision plant analysis (no local
+EfficientNet fallback), strict care-KB gating, Phase 1 OpenCV visual metrics,
+Phase 3A visual progression comparison, atomic local-disk image storage, and
+SQLite persistence.
 """
 
 from __future__ import annotations
@@ -18,19 +19,24 @@ from app.services.care_knowledge_service import (
     DEFAULT_SAFE_DISCLAIMER,
     CareKnowledgeService,
 )
+from app.services.gemini_vision_service import (
+    PROVIDER_NAME as GEMINI_PROVIDER_NAME,
+    GeminiMalformedResponseError,
+    GeminiNotConfiguredError,
+    GeminiProviderError,
+    GeminiRateLimitError,
+    GeminiTimeoutError,
+    GeminiVisionService,
+)
 from app.services.image_service import validate_image
 from app.services.image_storage_service import (
     LocalImageStorageService,
     compute_sha256,
 )
-from app.services.inference_service import (
-    InferenceError,
-    ModelLoadError,
-    PlantDiseaseInferenceService,
-)
 from app.services.recovery_comparison_service import (
     CONTINUITY_METHOD_VERSION,
     CONTINUITY_NOTE,
+    SUPPORTED_CROPS,
     ObservationMetadata,
     assess_leaf_view_continuity,
     compare_visual_observations,
@@ -130,9 +136,10 @@ def _metrics_from_dict(data: dict[str, Any] | None) -> VisualMetricsResult:
 
 
 def _meta_from_prediction(prediction: dict[str, Any]) -> ObservationMetadata:
-    """Build Phase 3A metadata strictly from server inference output (no confidence)."""
+    """Build Phase 3A metadata strictly from server analysis output (no confidence)."""
     ood = prediction.get("ood") if isinstance(prediction.get("ood"), dict) else {}
     unc = prediction.get("uncertainty") if isinstance(prediction.get("uncertainty"), dict) else {}
+    provider = prediction.get("provider")
     return ObservationMetadata(
         prediction_status=prediction.get("prediction_status"),
         diagnosis_available=prediction.get("diagnosis_available"),
@@ -142,12 +149,15 @@ def _meta_from_prediction(prediction: dict[str, Any]) -> ObservationMetadata:
         ood_status=ood.get("status"),
         is_ood=ood.get("is_ood"),
         is_uncertain=unc.get("is_uncertain"),
+        provider=str(provider) if provider else None,
     )
 
 
 def _meta_from_stored_scan(scan: dict[str, Any]) -> ObservationMetadata:
     ood = scan.get("ood") if isinstance(scan.get("ood"), dict) else {}
     unc = scan.get("uncertainty") if isinstance(scan.get("uncertainty"), dict) else {}
+    analysis = scan.get("analysis") if isinstance(scan.get("analysis"), dict) else {}
+    provider = analysis.get("provider") if analysis else None
     return ObservationMetadata(
         prediction_status=scan.get("prediction_status"),
         diagnosis_available=scan.get("diagnosis_available"),
@@ -157,17 +167,41 @@ def _meta_from_stored_scan(scan: dict[str, Any]) -> ObservationMetadata:
         ood_status=ood.get("status"),
         is_ood=ood.get("is_ood"),
         is_uncertain=unc.get("is_uncertain"),
+        provider=str(provider) if provider else None,
     )
 
 
-def _is_ood_prediction(prediction: dict[str, Any]) -> bool:
+def _is_non_plant_or_ood_prediction(prediction: dict[str, Any]) -> bool:
+    if prediction.get("is_plant_leaf") is False or prediction.get("assessment_status") == "non_plant":
+        return True
     ood = prediction.get("ood") if isinstance(prediction.get("ood"), dict) else {}
     return (
         prediction.get("prediction_status") == "out_of_distribution"
         or ood.get("status") == "out_of_distribution"
         or ood.get("is_ood") is True
-        or prediction.get("diagnosis_available") is False
     )
+
+
+def _extract_gemini_analysis_payload(prediction: dict[str, Any]) -> dict[str, Any] | None:
+    if prediction.get("provider") != GEMINI_PROVIDER_NAME:
+        return None
+    return {
+        "provider": GEMINI_PROVIDER_NAME,
+        "assessment_status": prediction.get("assessment_status"),
+        "is_plant_leaf": prediction.get("is_plant_leaf"),
+        "possible_species": prediction.get("possible_species"),
+        "crop_type": prediction.get("crop_type"),
+        "visible_symptoms": prediction.get("visible_symptoms") or [],
+        "possible_condition": prediction.get("possible_condition"),
+        "matched_kb_class": prediction.get("matched_kb_class"),
+        "certainty": prediction.get("certainty"),
+        "explanation": prediction.get("explanation"),
+        "image_quality_sufficient": prediction.get("image_quality_sufficient"),
+        "quality_issues": prediction.get("quality_issues") or [],
+        "inconclusive": prediction.get("inconclusive"),
+        "retake_guidance": prediction.get("retake_guidance"),
+        "treatment_text_blocked": bool(prediction.get("treatment_text_blocked", False)),
+    }
 
 
 def _mark_diagnosis_changed(
@@ -247,7 +281,7 @@ def _build_scan_record(
         "ood_is_ood": False if ood_available else None,
         "ood_score": ood.get("score") if ood_available else None,
         "ood_threshold": ood.get("threshold") if ood_available else None,
-        "ood_method": ood.get("method"),
+        "ood_method": ood.get("method") or ("gemini_vision_screening" if prediction.get("provider") == GEMINI_PROVIDER_NAME else None),
         "ood_operating_point": ood.get("calibration_operating_point"),
         "care_guidance_available": bool(care_guidance.get("available", False)),
         "care_guidance_status": str(care_guidance.get("status", "unavailable")),
@@ -260,6 +294,7 @@ def _build_scan_record(
         "model_num_classes": int(model.get("num_classes", 0)),
         "model_device": str(model.get("device", "")),
         "inference_time_ms": float(prediction.get("inference_time_ms", 0.0)),
+        "analysis": _extract_gemini_analysis_payload(prediction),
         "captured_at": captured_at,
         "created_at": created_at,
     }
@@ -282,7 +317,7 @@ class RecoveryService:
         plant_id: str,
         image_bytes: bytes,
         declared_content_type: str | None,
-        inference_service: PlantDiseaseInferenceService | None,
+        gemini_service: GeminiVisionService | None,
         kb_service: CareKnowledgeService | None,
         note: str = "",
         captured_at: str | None = None,
@@ -290,17 +325,19 @@ class RecoveryService:
         owner_id: str = DEFAULT_OWNER_ID,
     ) -> tuple[dict[str, Any], bool]:
         """Start a disease-specific recovery journey from a strictly eligible baseline."""
-        if inference_service is None or not inference_service.is_loaded:
-            raise ServiceUnavailableError("Inference model is unavailable.")
+        if gemini_service is None or not gemini_service.is_configured:
+            raise ServiceUnavailableError(
+                "Gemini Vision scanner is not configured: set GEMINI_API_KEY in the backend environment."
+            )
 
-        # Ensure plant exists and belongs to owner before running GPU inference.
+        # Ensure plant exists and belongs to owner before calling Gemini API.
         self.repository.get_plant_detail(plant_id, owner_id=owner_id)
 
         image_quality = validate_image(image_bytes)
         if not image_quality["valid"]:
             raise RecoveryValidationError(image_quality["reason"])
 
-        # Validate MIME/format parity and pixel limits before running GPU inference.
+        # Validate MIME/format parity and pixel limits before calling Gemini API.
         self.storage.validate_and_inspect(
             image_bytes, declared_content_type=declared_content_type
         )
@@ -321,46 +358,43 @@ class RecoveryService:
             else None
         )
 
-        # Fast-path idempotency replay before inference or disk write.
+        # Fast-path idempotency replay before API call or disk write.
         if clean_key and req_sha:
             replay = self.repository.lookup_idempotency(owner_id, scope, clean_key, req_sha)
             if replay is not None:
                 return replay[1], True
 
-        try:
-            prediction = inference_service.predict(image_bytes, top_k=3)
-        except ModelLoadError as exc:
-            raise ServiceUnavailableError(str(exc)) from exc
-        except InferenceError as exc:
-            raise RuntimeError(str(exc)) from exc
+        prediction = gemini_service.analyze_image(image_bytes)
 
-        # Strict baseline gates: reject OOD, OOD-unavailable, uncertain, and healthy predictions.
-        if _is_ood_prediction(prediction):
+        # Strict baseline gates: reject non-plant, poor-quality, inconclusive, low-certainty, and healthy scans.
+        if _is_non_plant_or_ood_prediction(prediction):
             raise RecoveryEligibilityError(
-                "Out-of-distribution image cannot start a recovery journey."
+                "Non-plant or unrecognized image cannot start a recovery journey."
             )
-        ood = prediction.get("ood") if isinstance(prediction.get("ood"), dict) else {}
-        if ood.get("available") is not True or ood.get("status") != "in_distribution" or ood.get("is_ood") is not False:
-            raise RecoveryEligibilityError(
-                "Baseline rejected because unsupported-plant (OOD) screening is unavailable."
-            )
-        unc = prediction.get("uncertainty") if isinstance(prediction.get("uncertainty"), dict) else {}
         if (
-            prediction.get("prediction_status") != "above_threshold"
+            prediction.get("image_quality_sufficient") is False
+            or prediction.get("assessment_status") == "poor_quality"
+        ):
+            raise RecoveryEligibilityError(
+                "Image quality is insufficient to start a recovery journey. Upload a clearer leaf photo."
+            )
+        if (
+            prediction.get("inconclusive") is True
+            or prediction.get("assessment_status") != "assessed"
+            or prediction.get("prediction_status") != "above_threshold"
             or prediction.get("diagnosis_available") is not True
-            or unc.get("is_uncertain") is not False
+            or prediction.get("certainty") not in ("high", "medium")
         ):
             raise RecoveryEligibilityError(
-                "Uncertain predictions cannot start a disease-specific recovery journey."
+                "Inconclusive or low-certainty assessments cannot start a disease-specific recovery journey."
             )
-        predicted_class = prediction.get("predicted_class")
-        if (
-            prediction.get("is_healthy") is True
-            or not isinstance(predicted_class, str)
-            or predicted_class.lower().endswith("___healthy")
-        ):
+        if prediction.get("is_healthy") is True:
             raise RecoveryEligibilityError(
                 "Healthy predictions cannot start a disease-specific recovery journey."
+            )
+        if prediction.get("is_healthy") is not False:
+            raise RecoveryEligibilityError(
+                "Recovery baseline requires a clearly identified affected condition."
             )
 
         care_guidance = (
@@ -368,6 +402,32 @@ class RecoveryService:
             if kb_service is not None
             else CareKnowledgeService().resolve_care_guidance(prediction)
         )
+
+        # Align canonical MVP class/crop when verified by the care KB so SQLite constraints
+        # and downstream diagnosis-change comparisons stay exact and deterministic.
+        if care_guidance.get("available") is True:
+            prediction = {
+                **prediction,
+                "predicted_class": care_guidance["class_name"],
+                "plant_name": care_guidance["plant_name"],
+                "disease_name": care_guidance["disease_name"],
+                "matched_kb_class": care_guidance["class_name"],
+            }
+
+        predicted_class = prediction.get("predicted_class")
+        plant_name = prediction.get("plant_name")
+        if (
+            not isinstance(predicted_class, str)
+            or not predicted_class.strip()
+            or predicted_class.lower().endswith("___healthy")
+            or not isinstance(plant_name, str)
+            or plant_name not in SUPPORTED_CROPS
+        ):
+            raise RecoveryEligibilityError(
+                "Persistent disease-specific recovery journeys currently require a verified "
+                "Tomato, Potato, or Bell Pepper disease class."
+            )
+
         visual_metrics = analyze_leaf_image_bytes(image_bytes)
         comparison = compare_visual_observations(
             visual_metrics,
@@ -450,7 +510,7 @@ class RecoveryService:
         journey_id: str,
         image_bytes: bytes,
         declared_content_type: str | None,
-        inference_service: PlantDiseaseInferenceService | None,
+        gemini_service: GeminiVisionService | None,
         kb_service: CareKnowledgeService | None,
         note: str = "",
         captured_at: str | None = None,
@@ -458,9 +518,11 @@ class RecoveryService:
         idempotency_key: str | None = None,
         owner_id: str = DEFAULT_OWNER_ID,
     ) -> tuple[dict[str, Any], bool]:
-        """Run the strict 8-step follow-up pipeline and persist safely."""
-        if inference_service is None or not inference_service.is_loaded:
-            raise ServiceUnavailableError("Inference model is unavailable.")
+        """Run the strict follow-up pipeline using Gemini Vision and persist safely."""
+        if gemini_service is None or not gemini_service.is_configured:
+            raise ServiceUnavailableError(
+                "Gemini Vision scanner is not configured: set GEMINI_API_KEY in the backend environment."
+            )
 
         # Step 1: Verify journey context + validate upload + idempotency fast-path.
         ctx = self.repository.get_journey_context_for_followup(journey_id, owner_id=owner_id)
@@ -472,7 +534,7 @@ class RecoveryService:
         if not image_quality["valid"]:
             raise RecoveryValidationError(image_quality["reason"])
 
-        # Validate MIME/format parity and pixel limits before running GPU inference.
+        # Validate MIME/format parity and pixel limits before calling Gemini API.
         self.storage.validate_and_inspect(
             image_bytes, declared_content_type=declared_content_type
         )
@@ -498,35 +560,42 @@ class RecoveryService:
             if replay is not None:
                 return replay[1], True
 
-        # Step 2: Run real inference.
-        try:
-            prediction = inference_service.predict(image_bytes, top_k=3)
-        except ModelLoadError as exc:
-            raise ServiceUnavailableError(str(exc)) from exc
-        except InferenceError as exc:
-            raise RuntimeError(str(exc)) from exc
+        # Step 2: Run Gemini Vision analysis (NO EfficientNet fallback).
+        prediction = gemini_service.analyze_image(image_bytes)
 
-        # Step 3: Strict OOD rejection (never stored, never enters journey).
-        if _is_ood_prediction(prediction):
+        # Step 3: Strict non-plant rejection (never stored, never enters journey).
+        if _is_non_plant_or_ood_prediction(prediction):
             raise RecoveryEligibilityError(
-                "Out-of-distribution image rejected and was not saved to this recovery journey."
+                "Non-plant or unrecognized image rejected and was not saved to this recovery journey."
             )
 
-        ood = prediction.get("ood") if isinstance(prediction.get("ood"), dict) else {}
-        unc = prediction.get("uncertainty") if isinstance(prediction.get("uncertainty"), dict) else {}
-        if ood.get("available") is not True or ood.get("status") != "in_distribution" or ood.get("is_ood") is not False:
-            eligibility_status = "unverified_ood_unavailable"
-        elif (
-            prediction.get("prediction_status") != "above_threshold"
-            or prediction.get("diagnosis_available") is not True
-            or unc.get("is_uncertain") is not False
-        ):
-            eligibility_status = "unverified_uncertain"
-        else:
-            eligibility_status = "eligible"
+        is_eligible_gemini = (
+            prediction.get("assessment_status") == "assessed"
+            and prediction.get("prediction_status") == "above_threshold"
+            and prediction.get("diagnosis_available") is True
+            and prediction.get("image_quality_sufficient") is True
+            and prediction.get("inconclusive") is not True
+            and prediction.get("certainty") in ("high", "medium")
+        )
+        eligibility_status = "eligible" if is_eligible_gemini else "unverified_uncertain"
+
+        resolved_guidance = (
+            kb_service.resolve_care_guidance(prediction)
+            if kb_service is not None
+            else CareKnowledgeService().resolve_care_guidance(prediction)
+        )
+        if is_eligible_gemini and resolved_guidance.get("available") is True:
+            prediction = {
+                **prediction,
+                "predicted_class": resolved_guidance["class_name"],
+                "plant_name": resolved_guidance["plant_name"],
+                "disease_name": resolved_guidance["disease_name"],
+                "matched_kb_class": resolved_guidance["class_name"],
+            }
 
         diagnosis_changed_from_baseline = (
             eligibility_status == "eligible"
+            and prediction.get("predicted_class") is not None
             and prediction.get("predicted_class") != journey["baseline_class"]
         )
 
@@ -543,8 +612,8 @@ class RecoveryService:
                     else None
                 ),
                 "message": (
-                    "Care guidance is withheld because this follow-up prediction differs "
-                    "from the journey's baseline diagnosis. Review the new classification "
+                    "Care guidance is withheld because this follow-up assessment differs "
+                    "from the journey's baseline diagnosis. Review the new assessment "
                     "separately before changing care plans or starting a new journey."
                 ),
                 "disclaimer": (
@@ -554,11 +623,7 @@ class RecoveryService:
                 ),
             }
         else:
-            care_guidance = (
-                kb_service.resolve_care_guidance(prediction)
-                if kb_service is not None
-                else CareKnowledgeService().resolve_care_guidance(prediction)
-            )
+            care_guidance = resolved_guidance
 
         # Step 4: Run Phase 1 visual metrics.
         visual_metrics = analyze_leaf_image_bytes(image_bytes)

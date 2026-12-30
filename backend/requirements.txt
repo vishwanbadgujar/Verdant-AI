@@ -1,0 +1,18 @@
+# VERDANT AI backend runtime dependencies (Gemini Vision scanner, care KB,
+# OpenCV visual metrics, and SQLite recovery persistence).
+#
+# Requires Python >=3.12 (numpy==2.5.5 requires >=3.12; all other deps support >=3.10/>=3.11).
+# Set PYTHON_VERSION=3.12 (or newer) when deploying on Render.
+# Verified installed versions in this workspace (Python 3.14.5):
+#   fastapi==0.168.5, uvicorn==0.58.0, pydantic==2.14.4,
+#   python-multipart==0.0.37, google-genai==3.12.0,
+#   pillow==13.0.0, numpy==2.5.5, opencv-python==5.1.0.95
+
+fastapi>=0.168.5,<1.0.0
+uvicorn>=0.58.0,<1.0.0
+pydantic>=2.14.4,<3.0.0
+python-multipart>=0.0.37,<1.0.0
+google-genai>=3.12.0,<4.0.0
+pillow>=13.0.0,<14.0.0
+numpy>=2.5.5,<3.0.0
+opencv-python>=5.1.0,<6.0.0

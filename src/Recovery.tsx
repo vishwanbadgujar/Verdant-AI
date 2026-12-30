@@ -108,9 +108,9 @@ export function getObservationEligibilityLabel(eligibilityStatus: string): {
 } {
   switch (eligibilityStatus) {
     case "eligible":
-      return { label: "Verified (in-distribution)", badgeClass: "" };
+      return { label: "Eligible assessment", badgeClass: "" };
     case "unverified_uncertain":
-      return { label: "Unverified · uncertain prediction", badgeClass: "s1" };
+      return { label: "Unverified · inconclusive", badgeClass: "s1" };
     case "unverified_ood_unavailable":
       return { label: "Unverified · OOD unavailable", badgeClass: "s1" };
     default:
@@ -197,10 +197,40 @@ export function classifyFollowUpError(err: unknown): FollowUpSubmissionError {
         resetIdempotencyKey: true,
       };
     }
+    if (err.status === 429) {
+      return {
+        kind: "unavailable",
+        title: "Gemini quota exceeded",
+        message: err.message,
+        status: 429,
+        retryable: true,
+        resetIdempotencyKey: false,
+      };
+    }
+    if (err.status === 504) {
+      return {
+        kind: "unavailable",
+        title: "Gemini request timed out",
+        message: err.message,
+        status: 504,
+        retryable: true,
+        resetIdempotencyKey: false,
+      };
+    }
+    if (err.status === 502) {
+      return {
+        kind: "unavailable",
+        title: "Gemini provider error",
+        message: err.message,
+        status: 502,
+        retryable: true,
+        resetIdempotencyKey: false,
+      };
+    }
     if (err.status === 503) {
       return {
         kind: "unavailable",
-        title: "Recovery service unavailable",
+        title: "Recovery or AI service unavailable",
         message: err.message,
         status: 503,
         retryable: true,
@@ -1211,9 +1241,11 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
           </div>
           <p>
             <strong>{baselineObs.scan.plant_name} · {baselineObs.scan.disease_name}</strong>
-            {baselineObs.scan.confidence_percent !== null
-              ? ` · ${baselineObs.scan.confidence_percent}% model confidence`
-              : ""}
+            {baselineObs.scan.analysis?.certainty
+              ? ` · ${baselineObs.scan.analysis.certainty} certainty`
+              : baselineObs.scan.confidence_percent !== null
+                ? ` · ${baselineObs.scan.confidence_percent}% model confidence`
+                : ""}
             {baselineObs.scan.model?.arch ? ` · ${baselineObs.scan.model.arch}` : ""}
           </p>
           <VisualMetricsGrid metrics={baselineObs.scan.visual_metrics} />
@@ -1307,9 +1339,11 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
                   <h3>
                     {obs.scan.plant_name || "Unknown"} ·{" "}
                     {obs.scan.disease_name || obs.scan.prediction_status}
-                    {obs.scan.confidence_percent !== null
-                      ? ` (${obs.scan.confidence_percent}% confidence)`
-                      : ""}
+                    {obs.scan.analysis?.certainty
+                      ? ` (${obs.scan.analysis.certainty} certainty)`
+                      : obs.scan.confidence_percent !== null
+                        ? ` (${obs.scan.confidence_percent}% confidence)`
+                        : ""}
                   </h3>
                   <small>
                     Observed {formatIsoDateTime(obs.observed_at)} · Care guidance:{" "}
@@ -1391,9 +1425,9 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
               label={followUpFile ? "Replace photo" : "Select leaf photo"}
             />
             <small>
-              OOD photos are rejected and never saved. Uncertain or OOD-unavailable photos may be
-              stored as unverified and inconclusive without care guidance. Diagnosis changes remain
-              inconclusive.
+              Non-plant photos are rejected and never saved. Inconclusive or poor-quality photos may
+              be stored as unverified and inconclusive without care guidance. Diagnosis changes
+              remain inconclusive.
             </small>
             <label className="row" style={{ alignItems: "flex-start", gap: 8, fontWeight: 500 }}>
               <input

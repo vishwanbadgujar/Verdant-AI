@@ -6,19 +6,19 @@ import { Head, Modal, Upload, Empty } from "./UI";
 const faq = [
   [
     "How do I scan plants?",
-    "Open AI Scanner. Choose a well-lit JPEG, PNG or WebP under 10 MB, select a plant and demo scenario, then analyze. Save the report to keep it in History.",
+    "Open AI Scanner, upload a well-lit JPEG, PNG, or WebP leaf photo under 10 MB, optionally link a saved backend plant profile, and run analysis. Images are analyzed by Gemini Vision on the backend; non-plant and low-quality photos are safely rejected or flagged.",
   ],
   [
     "Understanding diagnosis reports",
-    "Confidence describes model certainty, not severity. All scores here are illustrative. Check your plant in person before treating.",
+    "Gemini Vision reports qualitative certainty (High, Medium, or Low) instead of invented confidence percentages. Care guidance is shown only when a verified entry exists in the curated agricultural knowledge base — Gemini is never allowed to invent chemical prescriptions or dosages. Inspect your plant in person before acting.",
   ],
   [
     "Recovery tracking guide",
-    "Start tracking from a report. Log care, then add a follow-up photo using similar lighting and framing. Move the slider to compare photos.",
+    "Start a persistent recovery journey from an eligible, verified disease scan linked to a saved backend plant profile. Log care notes and add follow-up photos of the same leaf under similar lighting and framing to inspect conservative OpenCV visual metrics.",
   ],
   [
     "Where are my photos stored?",
-    "Demo records are stored only in this browser. Clearing site data removes them. Use Settings to export a backup.",
+    "Saved backend plants, recovery journeys, care notes, and uploaded leaf images are stored locally by the FastAPI server (SQLite and local disk). Browser-only profile settings, reminders, and legacy sample records stay in this browser's local storage.",
   ],
   [
     "How do I change a reminder?",
@@ -69,7 +69,9 @@ export default function Account() {
             </label>
             <button className="btn">Preview submission</button>
             {sent && (
-              <p role="status">Form validated. Support delivery is unavailable in this demo.</p>
+              <p role="status">
+                Form validated. Support email delivery is not connected in this local workspace.
+              </p>
             )}
           </form>
         </div>
@@ -79,7 +81,10 @@ export default function Account() {
   }
   return (
     <>
-      <Head title="Settings" sub="Manage your local demo profile and preferences." />
+      <Head
+        title="Settings"
+        sub="Manage your local profile and browser preferences (not a cloud account)."
+      />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -154,19 +159,22 @@ export default function Account() {
         <button className="btn self-start">Save changes</button>
       </form>
       <div className="panel stack blockspace">
-        <h2>Privacy & security</h2>
-        <p>Personal account · {db.profile.email} · Browser storage only</p>
+        <h2>Privacy &amp; storage</h2>
+        <p>
+          Local browser profile · {db.profile.email} · Saved recovery data is stored separately by
+          the FastAPI backend (SQLite).
+        </p>
         <div className="row wrap">
           <button onClick={() => open("Change password")}>Change password</button>
           <a
             className="link"
-            download="verdant.json"
+            download="verdant-browser-data.json"
             href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(db))}
           >
-            Export data
+            Export browser data
           </a>
-          <button className="danger" onClick={() => open("Reset demo data")}>
-            Reset demo data
+          <button className="danger" onClick={() => open("Reset browser sample data")}>
+            Reset browser sample data
           </button>
         </div>
       </div>
@@ -183,7 +191,7 @@ export default function Account() {
                 toast("Validated only. No password stored.");
               }}
             >
-              <small>Demo only. Do not enter real passwords.</small>
+              <small>Local preview only — no password is stored or authenticated.</small>
               {["Current password", "New password", "Confirm password"].map((n, i) => (
                 <label key={n}>
                   {n}
@@ -205,7 +213,7 @@ export default function Account() {
                 onClick={() => {
                   const data = seed();
                   set(data.profile);
-                  update(data, "Demo restored");
+                  update(data, "Browser sample data restored");
                   open("");
                 }}
               >

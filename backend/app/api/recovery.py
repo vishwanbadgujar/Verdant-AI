@@ -11,12 +11,19 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.services.care_knowledge_service import CareKnowledgeService
+from app.services.gemini_vision_service import (
+    GeminiMalformedResponseError,
+    GeminiNotConfiguredError,
+    GeminiProviderError,
+    GeminiRateLimitError,
+    GeminiTimeoutError,
+    GeminiVisionService,
+)
 from app.services.image_storage_service import (
     ImageMimeMismatchError,
     ImageStorageError,
     ImageValidationError,
 )
-from app.services.inference_service import PlantDiseaseInferenceService
 from app.services.recovery_repository import (
     DEFAULT_OWNER_ID,
     ConflictError,
@@ -142,8 +149,8 @@ async def start_recovery_journey(
         raise HTTPException(status_code=400, detail="Only JPEG, PNG and WEBP images are supported")
 
     svc = _get_recovery_service(request)
-    inf_service: PlantDiseaseInferenceService | None = getattr(
-        request.app.state, "inference_service", None
+    gemini_service: GeminiVisionService | None = getattr(
+        request.app.state, "gemini_service", None
     )
     kb_service: CareKnowledgeService | None = getattr(
         request.app.state, "care_knowledge_service", None
@@ -155,13 +162,21 @@ async def start_recovery_journey(
             plant_id=plant_id,
             image_bytes=image_bytes,
             declared_content_type=file.content_type,
-            inference_service=inf_service,
+            gemini_service=gemini_service,
             kb_service=kb_service,
             note=note,
             captured_at=captured_at,
             idempotency_key=idempotency_key,
             owner_id=DEFAULT_OWNER_ID,
         )
+    except GeminiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (GeminiMalformedResponseError, GeminiProviderError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ImageMimeMismatchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (RecoveryValidationError, ImageValidationError, ConsistencyError) as exc:
@@ -222,8 +237,8 @@ async def upload_followup_observation(
         raise HTTPException(status_code=400, detail="Only JPEG, PNG and WEBP images are supported")
 
     svc = _get_recovery_service(request)
-    inf_service: PlantDiseaseInferenceService | None = getattr(
-        request.app.state, "inference_service", None
+    gemini_service: GeminiVisionService | None = getattr(
+        request.app.state, "gemini_service", None
     )
     kb_service: CareKnowledgeService | None = getattr(
         request.app.state, "care_knowledge_service", None
@@ -235,7 +250,7 @@ async def upload_followup_observation(
             journey_id=journey_id,
             image_bytes=image_bytes,
             declared_content_type=file.content_type,
-            inference_service=inf_service,
+            gemini_service=gemini_service,
             kb_service=kb_service,
             note=note,
             captured_at=captured_at,
@@ -243,6 +258,14 @@ async def upload_followup_observation(
             idempotency_key=idempotency_key,
             owner_id=DEFAULT_OWNER_ID,
         )
+    except GeminiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (GeminiMalformedResponseError, GeminiProviderError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ImageMimeMismatchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (RecoveryValidationError, ImageValidationError, ConsistencyError) as exc:

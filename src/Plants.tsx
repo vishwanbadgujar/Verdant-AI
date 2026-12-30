@@ -39,6 +39,25 @@ export function getScanVerificationBadge(scan: BackendScan): {
   label: string;
   badgeClass: string;
 } {
+  if (scan.analysis?.provider === "gemini_vision") {
+    const a = scan.analysis;
+    if (a.is_plant_leaf === false || a.assessment_status === "non_plant") {
+      return { label: "Non-plant", badgeClass: "s2" };
+    }
+    if (a.image_quality_sufficient === false || a.assessment_status === "poor_quality") {
+      return { label: "Poor quality", badgeClass: "s2" };
+    }
+    if (a.inconclusive === true || a.assessment_status === "inconclusive" || a.certainty === "low") {
+      return { label: "Inconclusive", badgeClass: "s1" };
+    }
+    if (a.assessment_status === "assessed" && scan.diagnosis_available === true) {
+      const certLabel = a.certainty
+        ? a.certainty.charAt(0).toUpperCase() + a.certainty.slice(1)
+        : "Assessed";
+      return { label: `Gemini · ${certLabel}`, badgeClass: a.certainty === "high" ? "" : "s3" };
+    }
+    return { label: "Unverified", badgeClass: "s3" };
+  }
   if (
     scan.ood?.status === "out_of_distribution" ||
     scan.ood?.is_ood === true ||
@@ -270,7 +289,7 @@ function BackendPlantCards({
   );
 }
 
-function BackendPlantForm({
+export function BackendPlantForm({
   plant,
   close,
   onSaved,
@@ -707,11 +726,17 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
                   </strong>
                   <small>
                     {formatIsoDateTime(scan.captured_at)} ·{" "}
-                    {scan.confidence_percent !== null
-                      ? `${scan.confidence_percent}% model confidence · `
-                      : ""}
+                    {scan.analysis?.certainty
+                      ? `${scan.analysis.certainty} certainty · `
+                      : scan.confidence_percent !== null
+                        ? `${scan.confidence_percent}% model confidence · `
+                        : ""}
                     {scan.prediction_status}
-                    {scan.ood?.available ? ` · OOD: ${scan.ood.status}` : " · OOD unavailable"}
+                    {scan.analysis?.provider === "gemini_vision"
+                      ? " · Gemini Vision"
+                      : scan.ood?.available
+                        ? ` · OOD: ${scan.ood.status}`
+                        : " · OOD unavailable"}
                   </small>
                 </div>
                 <span className={"badge " + verification.badgeClass}>{verification.label}</span>

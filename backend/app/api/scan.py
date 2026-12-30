@@ -1,27 +1,30 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Request
+
 from app.services.care_knowledge_service import CareKnowledgeService
-from app.services.image_service import validate_image
-from app.services.inference_service import (
-    InferenceError,
-    ModelLoadError,
-    PlantDiseaseInferenceService,
+from app.services.gemini_vision_service import (
+    GeminiMalformedResponseError,
+    GeminiNotConfiguredError,
+    GeminiProviderError,
+    GeminiRateLimitError,
+    GeminiTimeoutError,
+    GeminiVisionService,
 )
-from app.services.preprocessing_service import ImagePreprocessingError
+from app.services.image_service import validate_image
 
 router = APIRouter(prefix="/api/scan", tags=["Plant Scanner"])
 
 SUPPORTED_CONTENT_TYPES = ("image/jpeg", "image/png", "image/webp")
 
+
 @router.post("/validate")
 async def validate_plant_image(file: UploadFile = File(...)):
-    if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
+    if file.content_type not in SUPPORTED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,
-            detail="Only JPEG, PNG and WEBP images are supported"
+            detail="Only JPEG, PNG and WEBP images are supported",
         )
 
     image_bytes = await file.read()
-
     result = validate_image(image_bytes)
 
     if not result["valid"]:
@@ -30,7 +33,7 @@ async def validate_plant_image(file: UploadFile = File(...)):
     return {
         "message": "Image uploaded and validated successfully",
         "filename": file.filename,
-        "image_quality": result
+        "image_quality": result,
     }
 
 
@@ -39,7 +42,7 @@ async def predict_plant_disease(request: Request, file: UploadFile = File(...)):
     if file.content_type not in SUPPORTED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,
-            detail="Only JPEG, PNG and WEBP images are supported"
+            detail="Only JPEG, PNG and WEBP images are supported",
         )
 
     image_bytes = await file.read()
@@ -48,45 +51,55 @@ async def predict_plant_disease(request: Request, file: UploadFile = File(...)):
     if not quality["valid"]:
         raise HTTPException(status_code=400, detail=quality["reason"])
 
-    service: PlantDiseaseInferenceService | None = getattr(
-        request.app.state, "inference_service", None
+    gemini_service: GeminiVisionService | None = getattr(
+        request.app.state, "gemini_service", None
     )
-    if service is None or not service.is_loaded:
-        model_error = getattr(request.app.state, "inference_error", None)
+    if gemini_service is None or not gemini_service.is_configured:
+        config_error = getattr(request.app.state, "gemini_error", None)
         detail = (
-            f"Inference model is unavailable: {model_error}"
-            if model_error
-            else "Inference model is unavailable"
+            f"Gemini Vision scanner is unavailable: {config_error}"
+            if config_error
+            else "Gemini Vision scanner is unavailable: set GEMINI_API_KEY in the backend environment."
         )
         raise HTTPException(status_code=503, detail=detail)
 
     try:
-        prediction = service.predict(image_bytes, top_k=3)
-    except ImagePreprocessingError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ModelLoadError as exc:
+        assessment = gemini_service.analyze_image(image_bytes)
+    except GeminiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except InferenceError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except GeminiMalformedResponseError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except GeminiProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     kb_service: CareKnowledgeService | None = getattr(
         request.app.state, "care_knowledge_service", None
     )
     care_guidance = (
-        kb_service.resolve_care_guidance(prediction)
+        kb_service.resolve_care_guidance(assessment)
         if kb_service is not None
-        else CareKnowledgeService().resolve_care_guidance(prediction)
+        else CareKnowledgeService().resolve_care_guidance(assessment)
     )
 
-    message = (
-        "Image appears outside supported crops (Tomato, Potato, Bell Pepper). No diagnosis returned."
-        if prediction.get("prediction_status") == "out_of_distribution"
-        else "Prediction completed successfully"
-    )
+    if assessment.get("assessment_status") == "non_plant":
+        message = "Image does not appear to show a plant leaf. No diagnosis returned."
+    elif assessment.get("assessment_status") == "poor_quality":
+        message = "Image quality is insufficient for reliable visual inspection. Please upload a clearer photo."
+    elif assessment.get("assessment_status") == "inconclusive":
+        message = "Assessment is inconclusive due to ambiguous or low-certainty visible symptoms."
+    else:
+        message = "Assessment completed successfully"
+
     return {
         "message": message,
         "filename": file.filename,
-        **prediction,
+        **assessment,
         "care_guidance": care_guidance,
         "image_quality": quality,
     }

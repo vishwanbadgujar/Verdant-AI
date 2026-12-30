@@ -1,5 +1,11 @@
 import Input from "./components/ui/input";
 import Skeleton from "./components/ui/skeleton";
+import {
+  SystemHealthButton,
+  SystemHealthPanel,
+  useBackendHealth,
+  type BackendHealthState,
+} from "./components/SystemHealth";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { motion, MotionConfig } from "framer-motion";
 import {
@@ -51,7 +57,7 @@ function Loading() {
     </div>
   );
 }
-function Shell() {
+function Shell({ health }: { health: BackendHealthState }) {
   const { db, update, route } = useApp(),
     p = db.profile;
   const [drawer, open] = useState(false),
@@ -226,6 +232,7 @@ function Shell() {
             <kbd>⌘ K</kbd>
           </button>
           <div className="row tools">
+            <SystemHealthButton health={health} onClick={() => show("System Status")} />
             <span className="row">
               <CalendarDays />
               {new Date().toLocaleDateString("en-US", {
@@ -254,7 +261,9 @@ function Shell() {
         </header>
         {popup && (
           <Modal title={popup} close={() => show("")}>
-            {popup === "Account" ? (
+            {popup === "System Status" ? (
+              <SystemHealthPanel health={health} />
+            ) : popup === "Account" ? (
               <div className="stack">
                 <div className="row">{profile}</div>
                 <a href="#settings">
@@ -263,7 +272,7 @@ function Shell() {
                 </a>
                 <a href="#home">
                   <LogOut />
-                  Exit demo
+                  Back to landing page
                 </a>
               </div>
             ) : (
@@ -311,7 +320,7 @@ function Shell() {
             )}
           </Suspense>
           <footer>
-            Verdant AI · Local demo · <a href="#home">Explore Verdant AI</a>
+            Verdant AI · Plant Intelligence &amp; Recovery · <a href="#home">Landing page</a>
           </footer>
         </motion.main>
       </div>
@@ -322,6 +331,7 @@ export default function App() {
   const [db, set] = useState(load),
     [hash, nav] = useState(location.hash),
     [draft, setDraft] = useState<Scan>();
+  const health = useBackendHealth();
   const [route = "dashboard", id = ""] = hash.slice(1).split("/").filter(Boolean);
   useEffect(() => {
     try {
@@ -356,7 +366,7 @@ export default function App() {
               <Public key={route} />
             </Suspense>
           ) : (
-            <Shell key={hash} />
+            <Shell key={hash} health={health} />
           )}
         </div>
       </Context.Provider>

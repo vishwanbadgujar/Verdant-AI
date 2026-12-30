@@ -36,10 +36,15 @@ export type OodInfo = {
   error: string | null;
 };
 
+export type GeminiCertainty = "high" | "medium" | "low";
+
+export type GeminiAssessmentStatus = "assessed" | "non_plant" | "poor_quality" | "inconclusive";
+
 export type UncertaintyInfo = {
-  status: PredictionStatus;
+  status: PredictionStatus | string;
   is_uncertain: boolean;
-  threshold: number;
+  certainty?: GeminiCertainty;
+  threshold: number | null;
   threshold_type: string;
   note: string;
 };
@@ -56,6 +61,8 @@ export type ModelInfo = {
   arch: string;
   num_classes: number;
   device: string;
+  provider?: string;
+  model_id?: string;
 };
 
 export type CareSource = {
@@ -111,13 +118,28 @@ export type CareGuidance = CareGuidanceAvailable | CareGuidanceWithheld;
 export type PredictionResponse = {
   message: string;
   filename: string | null;
+  provider?: "gemini_vision" | string;
+  assessment_status?: GeminiAssessmentStatus | string;
   prediction_status?: PredictionStatus;
   diagnosis_available?: boolean;
   supported_crops?: string[];
+  is_plant_leaf?: boolean;
   predicted_class: string | null;
+  matched_kb_class?: string | null;
   plant_name: string | null;
+  possible_species?: string | null;
+  crop_type?: string | null;
+  visible_symptoms?: string[];
+  possible_condition?: string | null;
   disease_name: string | null;
   is_healthy: boolean | null;
+  certainty?: GeminiCertainty;
+  explanation?: string;
+  image_quality_sufficient?: boolean;
+  quality_issues?: string[];
+  inconclusive?: boolean;
+  retake_guidance?: string | null;
+  treatment_text_blocked?: boolean;
   confidence_percent: number | null;
   top_k: TopKPrediction[];
   uncertainty: UncertaintyInfo;
@@ -181,15 +203,11 @@ export async function predictPlantDisease(
 export type HealthResponse = {
   status: string;
   service: string;
-  model_loaded: boolean;
-  model_error: string | null;
-  model_arch: string | null;
-  model_device: string | null;
-  ood_available: boolean;
-  ood_error: string | null;
-  ood_method: string | null;
-  ood_operating_point: string | null;
-  ood_threshold: number | null;
+  provider: string;
+  gemini_configured: boolean;
+  gemini_model: string | null;
+  gemini_error: string | null;
+  scanner_ready: boolean;
   kb_loaded: boolean;
   kb_version: string | null;
   kb_error: string | null;
@@ -323,6 +341,24 @@ export type BackendCareGuidanceSummary = {
   kb_version: string | null;
 };
 
+export type BackendScanAnalysis = {
+  provider: "gemini_vision" | string;
+  assessment_status?: GeminiAssessmentStatus | string | null;
+  is_plant_leaf?: boolean | null;
+  possible_species?: string | null;
+  crop_type?: string | null;
+  visible_symptoms?: string[];
+  possible_condition?: string | null;
+  matched_kb_class?: string | null;
+  certainty?: GeminiCertainty | null;
+  explanation?: string | null;
+  image_quality_sufficient?: boolean | null;
+  quality_issues?: string[];
+  inconclusive?: boolean | null;
+  retake_guidance?: string | null;
+  treatment_text_blocked?: boolean;
+};
+
 export type BackendScan = {
   id: string;
   plant_id: string | null;
@@ -348,6 +384,7 @@ export type BackendScan = {
   image_quality: ImageQualityInfo;
   model: ModelInfo;
   inference_time_ms: number;
+  analysis?: BackendScanAnalysis | null;
   captured_at: string;
   created_at: string;
 };

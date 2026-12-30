@@ -338,75 +338,95 @@ class TestScanApiAndHealthIntegration(unittest.TestCase):
 
     def test_lifespan_load_failure_exposes_health_error_and_returns_503_on_predict(self) -> None:
         async def _run() -> None:
-            with patch(
-                "app.main.PlantDiseaseInferenceService.load",
-                side_effect=ModelLoadError("checkpoint missing"),
-            ):
+            with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False):
                 async with lifespan(app):
                     h = health_check()
-                    self.assertEqual(h["status"], "healthy")
-                    self.assertFalse(h["model_loaded"])
-                    self.assertIn("checkpoint missing", h["model_error"])
+                    self.assertEqual(h["provider"], "gemini_vision")
+                    self.assertFalse(h["gemini_configured"])
+                    self.assertFalse(h["scanner_ready"])
+                    self.assertNotIn("model_loaded", h)
+                    self.assertIn("GEMINI_API_KEY", h["gemini_error"])
 
                     # /api/scan/validate must still succeed unchanged!
                     val_res = await validate_plant_image(_FakeUploadFile(_make_image_bytes()))
                     self.assertEqual(val_res["message"], "Image uploaded and validated successfully")
                     self.assertTrue(val_res["image_quality"]["valid"])
 
-                    # /api/scan/predict must return HTTP 503 with preserved error detail.
+                    # /api/scan/predict must return HTTP 503 with NO EfficientNet fallback.
                     req = _FakeRequest(app.state)
                     with self.assertRaises(HTTPException) as ctx:
                         await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes()))
                     self.assertEqual(ctx.exception.status_code, 503)
-                    self.assertIn("checkpoint missing", ctx.exception.detail)
+                    self.assertIn("GEMINI_API_KEY", ctx.exception.detail)
 
         asyncio.run(_run())
 
     def test_predict_endpoint_validation_and_success(self) -> None:
         async def _run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                ckpt_path, map_path = _create_fake_artifact_dir(Path(tmp))
-                logits = [-1.0] * 15
-                logits[14] = 5.0  # Tomato___healthy
-                fake_model = _FixedLogitsModel(logits)
+            class _FakeGemini:
+                is_configured = True
 
-                with (
-                    patch("app.services.inference_service.build_efficientnet_b0", return_value=fake_model),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    service = PlantDiseaseInferenceService(model_path=ckpt_path, class_map_path=map_path, device="cpu")
-                    service.load()
-                    req = _FakeRequest(SimpleNamespace(inference_service=service, inference_error=None))
+                def analyze_image(self, _bytes: bytes) -> dict:
+                    return {
+                        "provider": "gemini_vision",
+                        "assessment_status": "assessed",
+                        "prediction_status": "above_threshold",
+                        "diagnosis_available": True,
+                        "is_plant_leaf": True,
+                        "plant_name": "Tomato",
+                        "possible_species": "Solanum lycopersicum",
+                        "crop_type": "Tomato",
+                        "visible_symptoms": [],
+                        "possible_condition": "Healthy",
+                        "disease_name": "Healthy",
+                        "predicted_class": "Tomato___healthy",
+                        "matched_kb_class": "Tomato___healthy",
+                        "is_healthy": True,
+                        "certainty": "high",
+                        "explanation": "Uniform green healthy leaf.",
+                        "image_quality_sufficient": True,
+                        "quality_issues": [],
+                        "inconclusive": False,
+                        "retake_guidance": None,
+                        "treatment_text_blocked": False,
+                        "confidence_percent": None,
+                        "top_k": [],
+                        "uncertainty": {"status": "above_threshold", "is_uncertain": False, "certainty": "high", "threshold": None, "threshold_type": "qualitative_gemini_certainty", "note": "Qualitative"},
+                        "inference_time_ms": 15.0,
+                        "model": {"arch": "gemini_vision (gemini-3.5-flash-lite)", "provider": "gemini_vision", "num_classes": 0, "device": "cloud_api"},
+                    }
 
-                    # Bad MIME type -> 400
-                    with self.assertRaises(HTTPException) as mime_ctx:
-                        await predict_plant_disease(
-                            req,
-                            _FakeUploadFile(_make_image_bytes(), filename="doc.pdf", content_type="application/pdf"),
-                        )
-                    self.assertEqual(mime_ctx.exception.status_code, 400)
+            req = _FakeRequest(SimpleNamespace(gemini_service=_FakeGemini(), gemini_error=None, care_knowledge_service=None))
 
-                    # Invalid corrupt bytes -> 400
-                    with self.assertRaises(HTTPException) as corrupt_ctx:
-                        await predict_plant_disease(req, _FakeUploadFile(b"not an image"))
-                    self.assertEqual(corrupt_ctx.exception.status_code, 400)
+            # Bad MIME type -> 400
+            with self.assertRaises(HTTPException) as mime_ctx:
+                await predict_plant_disease(
+                    req,
+                    _FakeUploadFile(_make_image_bytes(), filename="doc.pdf", content_type="application/pdf"),
+                )
+            self.assertEqual(mime_ctx.exception.status_code, 400)
 
-                    # Too-small image -> 400
-                    with self.assertRaises(HTTPException) as small_ctx:
-                        await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(size=(64, 64))))
-                    self.assertEqual(small_ctx.exception.status_code, 400)
+            # Invalid corrupt bytes -> 400
+            with self.assertRaises(HTTPException) as corrupt_ctx:
+                await predict_plant_disease(req, _FakeUploadFile(b"not an image"))
+            self.assertEqual(corrupt_ctx.exception.status_code, 400)
 
-                    # Valid image -> structured prediction JSON
-                    res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(), filename="tomato.png"))
-                    self.assertEqual(res["message"], "Prediction completed successfully")
-                    self.assertEqual(res["filename"], "tomato.png")
-                    self.assertEqual(res["predicted_class"], "Tomato___healthy")
-                    self.assertTrue(res["is_healthy"])
-                    self.assertEqual(len(res["top_k"]), 3)
-                    self.assertIn("image_quality", res)
-                    self.assertIn("uncertainty", res)
-                    self.assertIn("ood", res)
-                    self.assertIn("inference_time_ms", res)
+            # Too-small image -> 400
+            with self.assertRaises(HTTPException) as small_ctx:
+                await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(size=(64, 64))))
+            self.assertEqual(small_ctx.exception.status_code, 400)
+
+            # Valid image -> structured Gemini assessment JSON
+            res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(), filename="tomato.png"))
+            self.assertEqual(res["message"], "Assessment completed successfully")
+            self.assertEqual(res["filename"], "tomato.png")
+            self.assertEqual(res["provider"], "gemini_vision")
+            self.assertEqual(res["predicted_class"], "Tomato___healthy")
+            self.assertTrue(res["is_healthy"])
+            self.assertIsNone(res["confidence_percent"])
+            self.assertIn("image_quality", res)
+            self.assertIn("uncertainty", res)
+            self.assertIn("inference_time_ms", res)
 
         asyncio.run(_run())
 
@@ -456,50 +476,43 @@ class TestRmdOodIntegration(unittest.TestCase):
         self.assertAlmostEqual(actual, expected, places=4)
 
     def test_ood_rejection_hides_diagnosis_and_returns_supported_crops(self) -> None:
-        async def _run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                ckpt_path, map_path = _create_fake_artifact_dir(root)
-                # Embedding far from zero mean so RMD score is strongly negative (< threshold).
-                far_emb = [5.0] * 1280
-                logits = [-1.0] * 15
-                logits[4] = 8.0  # Would falsely look like Potato___healthy at ~99% MSP.
-                fake_model = _FixedLogitsModel(logits, embedding=far_emb)
-                # With shared_prec=I and global_prec=0.5*I -> -(25*1280 - 12.5*1280) = -16000.
-                rmd_path = _create_fake_rmd_artifact(root / "rmd.npz", rmd_thr_99=-100.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt_path, map_path = _create_fake_artifact_dir(root)
+            far_emb = [5.0] * 1280
+            logits = [-1.0] * 15
+            logits[4] = 8.0
+            fake_model = _FixedLogitsModel(logits, embedding=far_emb)
+            rmd_path = _create_fake_rmd_artifact(root / "rmd.npz", rmd_thr_99=-100.0)
 
-                with (
-                    patch("app.services.inference_service.build_efficientnet_b0", return_value=fake_model),
-                    patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
-                ):
-                    service = PlantDiseaseInferenceService(
-                        model_path=ckpt_path,
-                        class_map_path=map_path,
-                        device="cpu",
-                        ood_artifact_path=rmd_path,
-                    )
-                    service.load()
-                    req = _FakeRequest(SimpleNamespace(inference_service=service, inference_error=None))
-                    res = await predict_plant_disease(req, _FakeUploadFile(_make_image_bytes(), filename="grape.png"))
+            with (
+                patch("app.services.inference_service.build_efficientnet_b0", return_value=fake_model),
+                patch("app.services.inference_service.resolve_device", return_value=torch.device("cpu")),
+            ):
+                service = PlantDiseaseInferenceService(
+                    model_path=ckpt_path,
+                    class_map_path=map_path,
+                    device="cpu",
+                    ood_artifact_path=rmd_path,
+                )
+                service.load()
+                res = service.predict(_make_image_bytes())
 
-                self.assertEqual(res["prediction_status"], "out_of_distribution")
-                self.assertFalse(res["diagnosis_available"])
-                self.assertIsNone(res["predicted_class"])
-                self.assertIsNone(res["plant_name"])
-                self.assertIsNone(res["disease_name"])
-                self.assertIsNone(res["is_healthy"])
-                self.assertIsNone(res["confidence_percent"])
-                self.assertEqual(res["top_k"], [])
-                self.assertEqual(res["supported_crops"], ["Tomato", "Potato", "Bell Pepper"])
-                self.assertTrue(res["ood"]["available"])
-                self.assertTrue(res["ood"]["is_ood"])
-                self.assertEqual(res["ood"]["status"], "out_of_distribution")
-                self.assertEqual(res["ood"]["method"], "relative_mahalanobis")
-                self.assertEqual(res["ood"]["calibration_operating_point"], "99_id_tpr")
-                self.assertLess(res["ood"]["score"], res["ood"]["threshold"])
-                self.assertIn("outside supported crops", res["message"])
-
-        asyncio.run(_run())
+            self.assertEqual(res["prediction_status"], "out_of_distribution")
+            self.assertFalse(res["diagnosis_available"])
+            self.assertIsNone(res["predicted_class"])
+            self.assertIsNone(res["plant_name"])
+            self.assertIsNone(res["disease_name"])
+            self.assertIsNone(res["is_healthy"])
+            self.assertIsNone(res["confidence_percent"])
+            self.assertEqual(res["top_k"], [])
+            self.assertEqual(res["supported_crops"], ["Tomato", "Potato", "Bell Pepper"])
+            self.assertTrue(res["ood"]["available"])
+            self.assertTrue(res["ood"]["is_ood"])
+            self.assertEqual(res["ood"]["status"], "out_of_distribution")
+            self.assertEqual(res["ood"]["method"], "relative_mahalanobis")
+            self.assertEqual(res["ood"]["calibration_operating_point"], "99_id_tpr")
+            self.assertLess(res["ood"]["score"], res["ood"]["threshold"])
 
     def test_invalid_or_missing_rmd_artifact_reports_ood_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -548,21 +561,6 @@ class TestRmdOodIntegration(unittest.TestCase):
                 self.assertEqual(pred["ood"]["status"], "unavailable")
                 self.assertIsNone(pred["ood"]["is_ood"])
                 self.assertIn("NOT screened", pred["uncertainty"]["note"])
-
-                # /health reflects unavailable OOD accurately.
-                old_svc = getattr(app.state, "inference_service", None)
-                old_err = getattr(app.state, "inference_error", None)
-                try:
-                    app.state.inference_service = service
-                    app.state.inference_error = None
-                    h = health_check()
-                    self.assertTrue(h["model_loaded"])
-                    self.assertFalse(h["ood_available"])
-                    self.assertIn("not found", h["ood_error"])
-                    self.assertEqual(h["ood_method"], "relative_mahalanobis")
-                finally:
-                    app.state.inference_service = old_svc
-                    app.state.inference_error = old_err
 
 
 if __name__ == "__main__":

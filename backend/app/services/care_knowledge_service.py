@@ -1,14 +1,15 @@
 """Curated, evidence-based disease care knowledge base service for VERDANT AI.
 
 Loads and strictly validates ``backend/app/knowledge/mvp_15_care.json`` once at
-application startup against ``class_to_index.json`` and ``HUMAN_READABLE_LABELS``.
+application startup against the tracked ``HUMAN_READABLE_LABELS`` mapping (with
+zero runtime dependency on ``backend/artifacts/`` or EfficientNet-B0).
 
 Security & safety guarantees:
   - Strict server-side eligibility gating: disease-specific care guidance is
-    returned ONLY when the prediction is verified in-distribution by the RMD
-    OOD detector AND exceeds the provisional uncertainty threshold.
-  - Zero disease-specific text is returned for out-of-distribution, uncertain,
-    or unscreened (OOD-unavailable) predictions.
+    returned ONLY for eligible, non-inconclusive assessments that match a
+    verified entry in ``mvp_15_care.json``.
+  - Zero disease-specific text is returned for non-plant, poor-quality,
+    inconclusive, unsupported, or unverified predictions.
   - Automated startup safety lint rejects pesticide dosages, chemical spray
     prescriptions, and unsupported biological-recovery claims.
   - Public class listing exposes metadata only, never complete care entries.
@@ -24,13 +25,34 @@ import re
 from typing import Any, Final
 from urllib.parse import urlparse
 
-from app.services.inference_service import HUMAN_READABLE_LABELS
+# Explicit human-readable display names for the 15 verified KB classes.
+# Defined locally so the care knowledge base has zero dependency on PyTorch/EfficientNet.
+HUMAN_READABLE_LABELS: Final[dict[str, tuple[str, str]]] = {
+    "Pepper,_bell___Bacterial_spot": ("Bell Pepper", "Bacterial Spot"),
+    "Pepper,_bell___healthy": ("Bell Pepper", "Healthy"),
+    "Potato___Early_blight": ("Potato", "Early Blight"),
+    "Potato___Late_blight": ("Potato", "Late Blight"),
+    "Potato___healthy": ("Potato", "Healthy"),
+    "Tomato___Bacterial_spot": ("Tomato", "Bacterial Spot"),
+    "Tomato___Early_blight": ("Tomato", "Early Blight"),
+    "Tomato___Late_blight": ("Tomato", "Late Blight"),
+    "Tomato___Leaf_Mold": ("Tomato", "Leaf Mold"),
+    "Tomato___Septoria_leaf_spot": ("Tomato", "Septoria Leaf Spot"),
+    "Tomato___Spider_mites Two-spotted_spider_mite": (
+        "Tomato",
+        "Spider Mites (Two-Spotted Spider Mite)",
+    ),
+    "Tomato___Target_Spot": ("Tomato", "Target Spot"),
+    "Tomato___Tomato_Yellow_Leaf_Curl_Virus": ("Tomato", "Yellow Leaf Curl Virus"),
+    "Tomato___Tomato_mosaic_virus": ("Tomato", "Tomato Mosaic Virus"),
+    "Tomato___healthy": ("Tomato", "Healthy"),
+}
 
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parents[2]
 DEFAULT_KB_PATH: Final[Path] = BACKEND_DIR / "app" / "knowledge" / "mvp_15_care.json"
-DEFAULT_CLASS_MAP_PATH: Final[Path] = (
-    BACKEND_DIR / "artifacts" / "efficientnet_b0_mvp15" / "class_to_index.json"
-)
+DEFAULT_CLASS_MAP: Final[dict[str, int]] = {
+    class_name: idx for idx, class_name in enumerate(HUMAN_READABLE_LABELS.keys())
+}
 EXPECTED_SCHEMA_VERSION: Final[str] = "1.0.0"
 EXPECTED_NUM_CLASSES: Final[int] = 15
 
@@ -107,6 +129,18 @@ WITHHELD_MESSAGES: Final[dict[str, str]] = {
         "No disease-specific care guidance was generated because this image was "
         "screened as outside the supported crops (Tomato, Potato, Bell Pepper)."
     ),
+    "non_plant_image": (
+        "No care guidance was generated because the image does not appear to show "
+        "a plant leaf or foliage."
+    ),
+    "poor_image_quality": (
+        "Care guidance is withheld because the uploaded image quality was not "
+        "sufficient for reliable visual inspection. Upload a sharp, well-lit leaf photo."
+    ),
+    "inconclusive_prediction": (
+        "Specific care guidance is withheld because the visual assessment was "
+        "inconclusive or low-certainty. Retake a clearer photo or consult an agricultural specialist."
+    ),
     "ood_screening_unavailable": (
         "Disease-specific care guidance is withheld because unsupported-plant (OOD) "
         "screening was unavailable. Verify the crop manually before acting."
@@ -120,6 +154,11 @@ WITHHELD_MESSAGES: Final[dict[str, str]] = {
         "Curated disease care guidance is currently unavailable. Consult a qualified "
         "agronomist, KVK, or local agricultural extension service for advice."
     ),
+    "no_verified_kb_entry": (
+        "Specific verified care guidance is unavailable for this plant or condition. "
+        "VERDANT AI only shows curated care guidance backed by verified agricultural "
+        "extension sources and does not allow AI-generated treatment or chemical advice."
+    ),
     "unknown_class": (
         "No curated care entry exists for the predicted label. Consult a qualified "
         "agronomist or local agricultural extension service for advice."
@@ -128,6 +167,50 @@ WITHHELD_MESSAGES: Final[dict[str, str]] = {
         "Disease-specific care guidance cannot be generated without a valid prediction."
     ),
 }
+
+
+def _normalize_token(value: str | None) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+    return cleaned
+
+
+_CROP_ALIASES: Final[dict[str, str]] = {
+    "tomato": "tomato",
+    "solanum lycopersicum": "tomato",
+    "potato": "potato",
+    "solanum tuberosum": "potato",
+    "bell pepper": "bell pepper",
+    "sweet pepper": "bell pepper",
+    "capsicum": "bell pepper",
+    "capsicum annuum": "bell pepper",
+    "pepper bell": "bell pepper",
+    "pepper": "bell pepper",
+}
+
+_CONDITION_ALIASES: Final[dict[str, str]] = {
+    "tylcv": "yellow leaf curl virus",
+    "tomato yellow leaf curl virus": "yellow leaf curl virus",
+    "tomv": "tomato mosaic virus",
+    "mosaic virus": "tomato mosaic virus",
+    "two spotted spider mite": "spider mites two spotted spider mite",
+    "spider mites": "spider mites two spotted spider mite",
+    "spider mite": "spider mites two spotted spider mite",
+    "healthy": "healthy",
+    "no visible disease": "healthy",
+    "healthy foliage": "healthy",
+}
+
+
+def _canonical_crop_key(value: str | None) -> str:
+    tok = _normalize_token(value)
+    return _CROP_ALIASES.get(tok, tok)
+
+
+def _canonical_condition_key(value: str | None) -> str:
+    tok = _normalize_token(value)
+    return _CONDITION_ALIASES.get(tok, tok)
 
 
 class CareKnowledgeLoadError(RuntimeError):
@@ -310,7 +393,8 @@ class CareKnowledgeService:
         env_class_map_path = os.getenv("VERDANT_CLASS_MAP_PATH")
 
         self.kb_path = Path(kb_path or env_kb_path or DEFAULT_KB_PATH)
-        self.class_map_path = Path(class_map_path or env_class_map_path or DEFAULT_CLASS_MAP_PATH)
+        explicit_map_path = class_map_path or env_class_map_path
+        self.class_map_path: Path | None = Path(explicit_map_path) if explicit_map_path else None
         self.expected_num_classes = expected_num_classes
 
         self.is_loaded: bool = False
@@ -329,19 +413,24 @@ class CareKnowledgeService:
 
         if not self.kb_path.is_file():
             raise CareKnowledgeLoadError(f"Care knowledge base file not found: {self.kb_path}")
-        if not self.class_map_path.is_file():
-            raise CareKnowledgeLoadError(f"Class mapping file not found: {self.class_map_path}")
 
-        try:
-            class_map_raw = json.loads(self.class_map_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise CareKnowledgeLoadError(
-                f"Failed to read class mapping {self.class_map_path}: {exc}"
-            ) from exc
+        if self.class_map_path is not None:
+            if not self.class_map_path.is_file():
+                raise CareKnowledgeLoadError(f"Class mapping file not found: {self.class_map_path}")
+            try:
+                class_map_raw = json.loads(self.class_map_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise CareKnowledgeLoadError(
+                    f"Failed to read class mapping {self.class_map_path}: {exc}"
+                ) from exc
+            map_source = str(self.class_map_path)
+        else:
+            class_map_raw = dict(DEFAULT_CLASS_MAP)
+            map_source = "HUMAN_READABLE_LABELS"
 
         if not isinstance(class_map_raw, dict) or len(class_map_raw) != self.expected_num_classes:
             raise CareKnowledgeLoadError(
-                f"Expected {self.expected_num_classes} classes in {self.class_map_path}."
+                f"Expected {self.expected_num_classes} classes in {map_source}."
             )
         expected_classes = set(class_map_raw.keys())
 
@@ -390,7 +479,7 @@ class CareKnowledgeService:
         extra = sorted(actual_classes - expected_classes)
         if missing or extra:
             raise CareKnowledgeLoadError(
-                f"Knowledge base classes do not match class_to_index.json "
+                f"Knowledge base classes do not match {map_source} "
                 f"(missing={missing}, extra={extra})."
             )
 
@@ -421,12 +510,88 @@ class CareKnowledgeService:
             "disclaimer": self.disclaimer,
         }
 
+    def _match_gemini_kb_class(self, prediction: dict[str, Any]) -> str | None:
+        """Strictly match a validated Gemini assessment to one verified KB entry."""
+        for candidate_key in (prediction.get("matched_kb_class"), prediction.get("predicted_class")):
+            if isinstance(candidate_key, str) and candidate_key in self.entries:
+                entry = self.entries[candidate_key]
+                expected_crop = _canonical_crop_key(entry["plant_name"])
+                pred_crop = _canonical_crop_key(prediction.get("plant_name")) or _canonical_crop_key(
+                    prediction.get("crop_type")
+                )
+                if pred_crop and pred_crop != expected_crop:
+                    # Also allow compound phrases like "tomato plant".
+                    if expected_crop not in pred_crop:
+                        continue
+                pred_healthy = prediction.get("is_healthy")
+                if pred_healthy is not None and bool(pred_healthy) != bool(entry["is_healthy"]):
+                    continue
+                return candidate_key
+
+        raw_crop = _canonical_crop_key(prediction.get("plant_name")) or _canonical_crop_key(
+            prediction.get("crop_type")
+        )
+        raw_cond = _canonical_condition_key(
+            prediction.get("possible_condition") or prediction.get("disease_name")
+        )
+        if not raw_crop or not raw_cond:
+            return None
+        for cls_name, entry in self.entries.items():
+            entry_crop = _canonical_crop_key(entry["plant_name"])
+            entry_cond = _canonical_condition_key(entry["disease_name"])
+            crop_matches = raw_crop == entry_crop or raw_crop == f"{entry_crop} plant"
+            if not crop_matches:
+                continue
+            if raw_cond == entry_cond:
+                pred_healthy = prediction.get("is_healthy")
+                if pred_healthy is not None and bool(pred_healthy) != bool(entry["is_healthy"]):
+                    continue
+                return cls_name
+        return None
+
+    def _resolve_gemini_care_guidance(self, prediction: dict[str, Any]) -> dict[str, Any]:
+        """Strict KB gating for Gemini Vision predictions (never invents advice)."""
+        assessment_status = prediction.get("assessment_status")
+        if prediction.get("is_plant_leaf") is False or assessment_status == "non_plant":
+            return self._withheld("not_eligible", "non_plant_image")
+        if prediction.get("image_quality_sufficient") is False or assessment_status == "poor_quality":
+            return self._withheld("not_eligible", "poor_image_quality")
+        if (
+            prediction.get("inconclusive") is True
+            or assessment_status == "inconclusive"
+            or prediction.get("diagnosis_available") is not True
+            or prediction.get("prediction_status") != "above_threshold"
+            or prediction.get("certainty") not in ("high", "medium")
+            or prediction.get("treatment_text_blocked") is True
+        ):
+            return self._withheld("not_eligible", "inconclusive_prediction")
+
+        matched_class = self._match_gemini_kb_class(prediction)
+        if matched_class is None:
+            return self._withheld("unavailable", "no_verified_kb_entry")
+
+        entry = deepcopy(self.entries[matched_class])
+        return {
+            "available": True,
+            "status": "available",
+            "reason": None,
+            "kb_version": self.kb_version,
+            "schema_version": self.schema_version,
+            "geographic_context": self.geographic_context,
+            "last_reviewed": self.last_reviewed,
+            **entry,
+            "disclaimer": self.disclaimer,
+        }
+
     def resolve_care_guidance(self, prediction: dict[str, Any] | None) -> dict[str, Any]:
         """Return curated care guidance ONLY when every eligibility gate passes."""
         if not self.is_loaded:
             return self._withheld("unavailable", "knowledge_base_unavailable")
         if not isinstance(prediction, dict):
             return self._withheld("not_eligible", "prediction_unavailable")
+
+        if prediction.get("provider") == "gemini_vision" or "assessment_status" in prediction:
+            return self._resolve_gemini_care_guidance(prediction)
 
         pred_status = prediction.get("prediction_status")
         diag_available = prediction.get("diagnosis_available")

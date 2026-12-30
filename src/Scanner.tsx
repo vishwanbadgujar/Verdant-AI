@@ -27,15 +27,15 @@ import {
   type PredictionResponse,
 } from "./api";
 import { Head, Upload, Demo, Badge, Empty } from "./UI";
-import { PlantForm } from "./Plants";
+import { BackendPlantForm, PlantForm } from "./Plants";
 
 const DEFAULT_SUPPORTED_CROPS = ["Tomato", "Potato", "Bell Pepper"];
 const BACKEND_PLANT_PREFIX = "api:";
 
 const scanningMessages = [
   "Preparing image",
-  "Running EfficientNet-B0 inference",
-  "Screening crop distribution",
+  "Analyzing photo with Gemini Vision",
+  "Checking verified care guidance",
 ];
 
 // Preserves the last uploaded File across hash navigation (#scanner <-> #report/:id)
@@ -187,6 +187,7 @@ export type RecoveryEligibilityReason =
   | "diagnosis_unavailable"
   | "uncertain_prediction"
   | "healthy_prediction"
+  | "unsupported_crop"
   | "missing_file";
 
 export type RecoveryEligibility =
@@ -216,6 +217,37 @@ export function getRecoveryBaselineEligibility(
   }
   if (isOodScan(scan)) {
     return { eligible: false, reason: "out_of_distribution" };
+  }
+  if (scan.provider === "gemini_vision") {
+    if (
+      scan.assessmentStatus !== "assessed" ||
+      scan.isPlantLeaf !== true ||
+      scan.imageQualitySufficient === false
+    ) {
+      return { eligible: false, reason: "uncertain_prediction" };
+    }
+    if (
+      scan.inconclusive === true ||
+      scan.diagnosisAvailable !== true ||
+      scan.predictionStatus !== "above_threshold" ||
+      (scan.certainty !== "high" && scan.certainty !== "medium")
+    ) {
+      return { eligible: false, reason: "uncertain_prediction" };
+    }
+    if (scan.isHealthy === true) {
+      return { eligible: false, reason: "healthy_prediction" };
+    }
+    if (scan.isHealthy !== false) {
+      return { eligible: false, reason: "diagnosis_unavailable" };
+    }
+    const kbClass = (scan.matchedKbClass || scan.predictedClass || "").trim();
+    if (!kbClass || kbClass.toLowerCase().endsWith("___healthy")) {
+      return { eligible: false, reason: "unsupported_crop" };
+    }
+    if (!(originalFile instanceof File) || originalFile.size <= 0) {
+      return { eligible: false, reason: "missing_file" };
+    }
+    return { eligible: true, reason: null };
   }
   if (
     scan.ood?.available !== true ||
@@ -357,6 +389,9 @@ function getBackendPlantId(value: string): string {
 }
 
 export function isOodResponse(result: PredictionResponse): boolean {
+  if (result.provider === "gemini_vision") {
+    return result.is_plant_leaf === false || result.assessment_status === "non_plant";
+  }
   return (
     result.prediction_status === "out_of_distribution" ||
     result.uncertainty?.status === "out_of_distribution" ||
@@ -367,6 +402,9 @@ export function isOodResponse(result: PredictionResponse): boolean {
 }
 
 export function isOodScan(scan: Scan): boolean {
+  if (scan.provider === "gemini_vision") {
+    return scan.isPlantLeaf === false || scan.assessmentStatus === "non_plant";
+  }
   if (
     scan.predictionStatus === "out_of_distribution" ||
     scan.uncertainty?.status === "out_of_distribution" ||
@@ -421,12 +459,25 @@ export function isEligibleCareGuidance(
   scan: Scan,
 ): scan is Scan & { careGuidance: CareGuidanceAvailable } {
   if (!scan.isRealPrediction || isOodScan(scan)) return false;
-  if (scan.diagnosisAvailable === false) return false;
-  if (scan.predictionStatus !== "above_threshold") return false;
-  if (scan.ood?.available !== true) return false;
-  if (scan.ood?.status !== "in_distribution" || scan.ood?.is_ood !== false) return false;
-  if (scan.uncertainty?.is_uncertain !== false) return false;
-  if (scan.uncertainty?.status !== "above_threshold") return false;
+  if (scan.provider === "gemini_vision") {
+    if (
+      scan.assessmentStatus !== "assessed" ||
+      scan.diagnosisAvailable !== true ||
+      scan.predictionStatus !== "above_threshold" ||
+      scan.inconclusive === true ||
+      scan.imageQualitySufficient === false ||
+      (scan.certainty !== "high" && scan.certainty !== "medium")
+    ) {
+      return false;
+    }
+  } else {
+    if (scan.diagnosisAvailable === false) return false;
+    if (scan.predictionStatus !== "above_threshold") return false;
+    if (scan.ood?.available !== true) return false;
+    if (scan.ood?.status !== "in_distribution" || scan.ood?.is_ood !== false) return false;
+    if (scan.uncertainty?.is_uncertain !== false) return false;
+    if (scan.uncertainty?.status !== "above_threshold") return false;
+  }
 
   const cg = scan.careGuidance as unknown;
   if (!cg || typeof cg !== "object") return false;
@@ -468,6 +519,32 @@ function getWithheldCareFallback(scan: Scan): {
   const raw = cg && typeof cg === "object" ? (cg as Record<string, unknown>) : null;
   const safeDisclaimer =
     raw && isNonEmptyString(raw.disclaimer) ? raw.disclaimer : disclaimer;
+
+  if (scan.provider === "gemini_vision") {
+    if (raw && raw.available === false && isNonEmptyString(raw.message)) {
+      const reasonTitle =
+        raw.reason === "no_verified_kb_entry"
+          ? "No verified care guidance available"
+          : raw.reason === "poor_image_quality"
+            ? "Guidance withheld · Image quality insufficient"
+            : raw.reason === "inconclusive_prediction"
+              ? "Guidance withheld · Assessment inconclusive"
+              : raw.reason === "knowledge_base_unavailable"
+                ? "Care guidance currently unavailable"
+                : "Care guidance unavailable";
+      return {
+        title: reasonTitle,
+        message: raw.message,
+        disclaimerText: safeDisclaimer,
+      };
+    }
+    return {
+      title: "No verified care guidance available",
+      message:
+        "Specific verified care guidance is unavailable for this plant or condition. VERDANT AI only displays curated care guidance backed by verified agricultural extension sources and never allows AI-generated chemical or treatment prescriptions.",
+      disclaimerText: safeDisclaimer,
+    };
+  }
 
   if (
     scan.ood?.available === false ||
@@ -675,9 +752,92 @@ export function buildScanFromResponse(
   result: PredictionResponse,
   options: { id: string; pid: string; plantNameFallback?: string; image: string; date: string },
 ): Scan {
+  const isGemini = result.provider === "gemini_vision";
   const oodDetected = isOodResponse(result);
   const supportedCrops =
     result.supported_crops || result.ood?.supported_crops || DEFAULT_SUPPORTED_CROPS;
+
+  if (isGemini) {
+    if (oodDetected) {
+      return {
+        id: options.id,
+        pid: "",
+        name: "Non-plant image",
+        image: options.image,
+        date: options.date,
+        condition: "Not recognized as a plant leaf",
+        confidence: 0,
+        score: -1,
+        isRealPrediction: true,
+        provider: "gemini_vision",
+        assessmentStatus: result.assessment_status || "non_plant",
+        isPlantLeaf: false,
+        predictionStatus: "out_of_distribution",
+        diagnosisAvailable: false,
+        explanation: result.explanation,
+        retakeGuidance: result.retake_guidance ?? null,
+        qualityIssues: result.quality_issues || [],
+        uncertainty: result.uncertainty,
+        careGuidance: result.care_guidance,
+        imageQuality: result.image_quality,
+        inferenceTimeMs: result.inference_time_ms,
+        model: result.model,
+      };
+    }
+
+    const plantLabel = result.plant_name || result.crop_type || "Unidentified plant";
+    const condLabel =
+      result.assessment_status === "poor_quality"
+        ? "Image quality insufficient"
+        : result.assessment_status === "inconclusive" || result.inconclusive
+          ? "Inconclusive assessment"
+          : result.is_healthy === true
+            ? "Healthy"
+            : result.disease_name || result.possible_condition || "Assessment available";
+    const conditionText =
+      result.assessment_status === "assessed"
+        ? `${plantLabel} · ${condLabel}`
+        : condLabel;
+
+    return {
+      id: options.id,
+      pid: options.pid,
+      name: options.plantNameFallback || plantLabel,
+      image: options.image,
+      date: options.date,
+      condition: conditionText,
+      confidence: 0,
+      score: -1,
+      isRealPrediction: true,
+      provider: "gemini_vision",
+      assessmentStatus: result.assessment_status,
+      isPlantLeaf: result.is_plant_leaf,
+      predictionStatus: result.prediction_status ?? "uncertain",
+      diagnosisAvailable: result.diagnosis_available ?? false,
+      predictedClass: result.predicted_class ?? undefined,
+      matchedKbClass: result.matched_kb_class ?? null,
+      plantName: result.plant_name ?? undefined,
+      possibleSpecies: result.possible_species ?? null,
+      cropType: result.crop_type ?? null,
+      visibleSymptoms: result.visible_symptoms || [],
+      possibleCondition: result.possible_condition ?? null,
+      diseaseName: condLabel,
+      isHealthy: result.is_healthy ?? undefined,
+      certainty: result.certainty,
+      explanation: result.explanation,
+      imageQualitySufficient: result.image_quality_sufficient,
+      qualityIssues: result.quality_issues || [],
+      inconclusive: result.inconclusive,
+      retakeGuidance: result.retake_guidance ?? null,
+      treatmentTextBlocked: result.treatment_text_blocked,
+      topK: [],
+      uncertainty: result.uncertainty,
+      careGuidance: result.care_guidance,
+      imageQuality: result.image_quality,
+      inferenceTimeMs: result.inference_time_ms,
+      model: result.model,
+    };
+  }
 
   if (oodDetected) {
     return {
@@ -704,7 +864,7 @@ export function buildScanFromResponse(
 
   const plantLabel = result.plant_name || "Unknown Plant";
   const diseaseLabel = result.disease_name || "Unknown Condition";
-  const status = result.prediction_status ?? result.uncertainty?.status;
+  const status = result.prediction_status ?? (result.uncertainty?.status as Scan["predictionStatus"]);
   const isUncertain = status === "uncertain" || Boolean(result.uncertainty?.is_uncertain);
   const conditionLabel = isUncertain
     ? `Uncertain (${diseaseLabel})`
@@ -747,6 +907,9 @@ function mimeFromPath(path: string): string {
 
 function OodRejectedCard({
   image,
+  isGemini = false,
+  explanation,
+  retakeGuidance,
   supportedCrops,
   ood,
   imageQuality,
@@ -758,6 +921,9 @@ function OodRejectedCard({
   onReset,
 }: {
   image: string;
+  isGemini?: boolean;
+  explanation?: string;
+  retakeGuidance?: string | null;
   supportedCrops: string[];
   ood?: OodInfo;
   imageQuality?: Scan["imageQuality"];
@@ -771,29 +937,40 @@ function OodRejectedCard({
   const crops = supportedCrops.length ? supportedCrops : DEFAULT_SUPPORTED_CROPS;
   return (
     <div className="split panel" role="alert">
-      <img className="feature" src={image} alt="Uploaded image not recognized as a supported crop" />
+      <img className="feature" src={image} alt="Uploaded image not recognized as a plant leaf" />
       <div className="stack">
         <span className="badge s1">
           <TriangleAlert size={14} />
-          Outside supported crops
+          {isGemini ? "Not a plant leaf" : "Outside supported crops"}
         </span>
-        <h2>Unsupported plant or unrecognized image</h2>
+        <h2>
+          {isGemini
+            ? "No plant leaf detected in this image"
+            : "Unsupported plant or unrecognized image"}
+        </h2>
         <p>
-          No disease diagnosis was generated. Verdant AI currently supports leaf analysis only for:
+          {isGemini
+            ? explanation ||
+              "No plant diagnosis was generated because the uploaded photo does not appear to show a plant leaf or foliage."
+            : "No disease diagnosis was generated. Verdant AI currently supports leaf analysis only for:"}
         </p>
-        <div className="row wrap" aria-label="Supported crops">
-          {crops.map((crop) => (
-            <span className="badge" key={crop}>
-              <Sprout size={14} />
-              {crop}
-            </span>
-          ))}
-        </div>
+        {!isGemini && (
+          <div className="row wrap" aria-label="Supported crops">
+            {crops.map((crop) => (
+              <span className="badge" key={crop}>
+                <Sprout size={14} />
+                {crop}
+              </span>
+            ))}
+          </div>
+        )}
         <div className="inset">
           <h3>What to try next</h3>
           <p>
-            Please upload a clear, well-lit image of a single leaf from a Tomato, Potato, or Bell
-            Pepper plant.
+            {isGemini
+              ? retakeGuidance ||
+                "Please upload a clear, well-lit close-up photo of a plant leaf or foliage."
+              : "Please upload a clear, well-lit image of a single leaf from a Tomato, Potato, or Bell Pepper plant."}
           </p>
         </div>
         {errorMessage && (
@@ -816,6 +993,9 @@ function OodRejectedCard({
             {inferenceTimeMs !== undefined ? ` · ${inferenceTimeMs} ms` : ""}
           </small>
         )}
+        {isGemini && inferenceTimeMs !== undefined && (
+          <small>Analyzed via Gemini Vision · {Math.round(inferenceTimeMs)} ms</small>
+        )}
         <div className="row wrap">
           {onRetry && (
             <button type="button" className="btn secondary" disabled={retrying} onClick={onRetry}>
@@ -837,7 +1017,10 @@ export default function Scanner() {
   const { db, id, route, setDraft, draft } = useApp(),
     [pid, select] = useState(id),
     [backendPlants, setBackendPlants] = useState<BackendPlant[]>([]),
+    [backendPlantsLoading, setBackendPlantsLoading] = useState(false),
     [backendPlantsError, setBackendPlantsError] = useState<string | null>(null),
+    [backendPlantsReloadKey, setBackendPlantsReloadKey] = useState(0),
+    [creatingBackendPlant, setCreatingBackendPlant] = useState(false),
     [image, set] = useState(""),
     [selectedFile, setSelectedFile] = useState<File | null>(null),
     [fileName, setFileName] = useState(""),
@@ -854,11 +1037,16 @@ export default function Scanner() {
   useEffect(() => {
     if (route === "report") return;
     const ctrl = new AbortController();
+    setBackendPlantsLoading(true);
     setBackendPlantsError(null);
     listPlants({}, undefined, ctrl.signal)
-      .then((res) => setBackendPlants(res.plants))
+      .then((res) => {
+        setBackendPlants(res.plants);
+        setBackendPlantsLoading(false);
+      })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setBackendPlantsLoading(false);
         setBackendPlants([]);
         setBackendPlantsError(
           err instanceof ApiError
@@ -867,7 +1055,7 @@ export default function Scanner() {
         );
       });
     return () => ctrl.abort();
-  }, [route]);
+  }, [route, backendPlantsReloadKey]);
 
   useEffect(() => {
     if (!analyzing) return;
@@ -953,7 +1141,7 @@ export default function Scanner() {
     <div className="narrow">
       <Head
         title="Let's understand what your plant is telling you."
-        sub="Upload a clear leaf photo of a Tomato, Potato, or Bell Pepper plant for AI-assisted screening."
+        sub="Upload any clear plant leaf photo for Gemini Vision visual assessment and symptom inspection."
       />
       <section className="panel stack">
         {analyzing ? (
@@ -971,11 +1159,17 @@ export default function Scanner() {
                 <TriangleAlert />
                 <div className="stack" style={{ gap: 6 }}>
                   <strong>
-                    {error.status === 503
-                      ? "Model unavailable"
-                      : error.status === 400
-                        ? "Image validation failed"
-                        : "Analysis failed"}
+                    {error.status === 429
+                      ? "Gemini quota exceeded"
+                      : error.status === 503
+                        ? "Gemini scanner unavailable"
+                        : error.status === 504
+                          ? "Analysis timed out"
+                          : error.status === 502
+                            ? "AI provider error"
+                            : error.status === 400
+                              ? "Image validation failed"
+                              : "Analysis failed"}
                   </strong>
                   <span>{error.message}</span>
                 </div>
@@ -1006,7 +1200,7 @@ export default function Scanner() {
                 <>
                   <UploadCloud size={48} />
                   <h2>Drop your plant photo here</h2>
-                  <p>JPEG, PNG or WebP · Up to 10 MB · Tomato, Potato & Bell Pepper</p>
+                  <p>JPEG, PNG or WebP · Up to 10 MB · Powered by Gemini Vision</p>
                 </>
               )}
               <div className="row wrap">
@@ -1032,12 +1226,33 @@ export default function Scanner() {
                 )}
               </div>
             </div>
-            <label>
-              Plant
-              <select value={pid} onChange={(e) => select(e.target.value)}>
-                <option value="">Unlinked scan (identify plant)</option>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="between wrap" style={{ gap: 8 }}>
+                <label htmlFor="scanner-plant-select" style={{ margin: 0 }}>
+                  Plant profile (for persistent recovery)
+                </label>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setCreatingBackendPlant(true)}
+                >
+                  <Plus size={15} />
+                  New saved plant
+                </button>
+              </div>
+              <select
+                id="scanner-plant-select"
+                value={pid}
+                disabled={backendPlantsLoading}
+                onChange={(e) => select(e.target.value)}
+              >
+                <option value="">
+                  {backendPlantsLoading
+                    ? "Loading saved plants…"
+                    : "Unlinked scan (identify plant first)"}
+                </option>
                 {backendPlants.length > 0 && (
-                  <optgroup label="Saved plants (backend)">
+                  <optgroup label="Saved plants (persistent recovery)">
                     {backendPlants.map((p) => (
                       <option
                         key={`${BACKEND_PLANT_PREFIX}${p.id}`}
@@ -1050,28 +1265,44 @@ export default function Scanner() {
                   </optgroup>
                 )}
                 {db.plants.length > 0 && (
-                  <optgroup label="Demo / local plants">
+                  <optgroup label="Browser-local sample plants (no persistent recovery)">
                     {db.plants.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} (demo/local)
+                        {p.name} (local only)
                       </option>
                     ))}
                   </optgroup>
                 )}
               </select>
               {backendPlantsError && (
+                <div className="row wrap" style={{ gap: 8 }} role="status">
+                  <small>
+                    Saved backend plants unavailable ({backendPlantsError}). You can still scan and
+                    link or create a saved plant afterward.
+                  </small>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => setBackendPlantsReloadKey((k) => k + 1)}
+                  >
+                    <RotateCcw size={13} />
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!backendPlantsLoading && !backendPlantsError && backendPlants.length === 0 && !pid && (
                 <small role="status">
-                  Backend plants unavailable ({backendPlantsError}). You can still scan and link a
-                  saved backend plant later if eligible.
+                  No saved backend plants yet. Click <strong>New saved plant</strong> to create one
+                  for persistent recovery tracking.
                 </small>
               )}
               {plant && (
-                <small>
-                  Demo/local plant selected. Persistent recovery tracking requires a real backend
-                  plant profile.
+                <small role="status">
+                  <strong>{plant.name}</strong> is a browser-local sample plant and cannot start
+                  persistent backend recovery. Select or create a saved plant above.
                 </small>
               )}
-            </label>
+            </div>
             {image ? (
               <div className="row wrap">
                 <button type="button" className="btn" onClick={analyze}>
@@ -1097,6 +1328,19 @@ export default function Scanner() {
           </>
         )}
       </section>
+      {creatingBackendPlant && (
+        <BackendPlantForm
+          close={() => setCreatingBackendPlant(false)}
+          onSaved={(saved) => {
+            setBackendPlants((prev) =>
+              prev.some((p) => p.id === saved.id) ? prev : [saved, ...prev],
+            );
+            setBackendPlantsError(null);
+            select(`${BACKEND_PLANT_PREFIX}${saved.id}`);
+            setCreatingBackendPlant(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1110,6 +1354,7 @@ function Report({ scan: s }: { scan: Scan }) {
     [plantsLoading, setPlantsLoading] = useState(false),
     [plantsError, setPlantsError] = useState<string | null>(null),
     [plantsReloadKey, setPlantsReloadKey] = useState(0),
+    [creatingBackendPlant, setCreatingBackendPlant] = useState(false),
     [selectedBackendPlantId, setSelectedBackendPlantId] = useState(() =>
       getBackendPlantId(s.pid),
     ),
@@ -1129,18 +1374,26 @@ function Report({ scan: s }: { scan: Scan }) {
         ? db.journeys.find((j) => j.pid === s.pid && !j.done)
         : undefined,
     isReal = Boolean(s.isRealPrediction),
-    // OOD ALWAYS takes strict rendering priority over uncertain and normal diagnosis states.
+    isGemini = s.provider === "gemini_vision",
+    // Non-plant / OOD ALWAYS takes strict rendering priority over uncertain and normal diagnosis states.
     isOod = isOodScan(s),
     isOodUnavailable =
       isReal &&
+      !isGemini &&
       !isOod &&
       (s.ood?.available === false ||
         s.ood?.status === "unavailable" ||
         (s.predictionStatus as string) === "unavailable"),
+    isPoorQuality = isGemini && !isOod && s.assessmentStatus === "poor_quality",
     isUncertain =
       isReal &&
       !isOod &&
-      (s.predictionStatus === "uncertain" || Boolean(s.uncertainty?.is_uncertain)),
+      (isGemini
+        ? s.assessmentStatus === "inconclusive" ||
+          s.inconclusive === true ||
+          s.certainty === "low" ||
+          s.predictionStatus === "uncertain"
+        : s.predictionStatus === "uncertain" || Boolean(s.uncertainty?.is_uncertain)),
     originalFile = scanFiles.get(s.id) ?? null,
     recoveryEligibility = getRecoveryBaselineEligibility(s, originalFile),
     healthy = s.score >= 80,
@@ -1279,6 +1532,9 @@ function Report({ scan: s }: { scan: Scan }) {
         />
         <OodRejectedCard
           image={s.image}
+          isGemini={isGemini}
+          explanation={s.explanation}
+          retakeGuidance={s.retakeGuidance}
           supportedCrops={s.supportedCrops || s.ood?.supported_crops || DEFAULT_SUPPORTED_CROPS}
           ood={s.ood}
           imageQuality={s.imageQuality}
@@ -1354,15 +1610,127 @@ function Report({ scan: s }: { scan: Scan }) {
       <div className="split panel">
         <img className="feature" src={s.image} alt={s.name} />
         <div className="stack">
-          {isReal ? (
+          {isGemini ? (
+            <div className="row wrap" style={{ gap: 8 }}>
+              <span
+                className={
+                  "badge " +
+                  (isPoorQuality
+                    ? "s2"
+                    : isUncertain
+                      ? "s1"
+                      : s.isHealthy
+                        ? ""
+                        : "s3")
+                }
+              >
+                {isPoorQuality
+                  ? "Image quality insufficient"
+                  : isUncertain
+                    ? "Inconclusive"
+                    : s.isHealthy
+                      ? "Healthy foliage"
+                      : "Gemini Vision assessment"}
+              </span>
+              {s.certainty && (
+                <span
+                  className={
+                    "badge " +
+                    (s.certainty === "high"
+                      ? ""
+                      : s.certainty === "medium"
+                        ? "s3"
+                        : "s1")
+                  }
+                >
+                  Certainty: {s.certainty.charAt(0).toUpperCase() + s.certainty.slice(1)}
+                </span>
+              )}
+            </div>
+          ) : isReal ? (
             <span className={"badge " + (isUncertain ? "s1" : "s3")}>
               {isUncertain ? "Uncertain prediction" : "AI classification"}
             </span>
           ) : (
             <Badge score={s.score} />
           )}
-          <h1>{isReal ? s.diseaseName || s.condition : s.condition}</h1>
-          {isReal ? (
+          <h1>
+            {isGemini
+              ? isPoorQuality
+                ? "Clearer leaf photo needed"
+                : isUncertain
+                  ? "Assessment inconclusive"
+                  : s.possibleCondition || s.diseaseName || "Assessment available"
+              : isReal
+                ? s.diseaseName || s.condition
+                : s.condition}
+          </h1>
+          {isGemini ? (
+            <>
+              <p>
+                <strong>{s.plantName || s.cropType || "Unidentified plant"}</strong>
+                {s.possibleSpecies ? ` · ${s.possibleSpecies}` : ""}
+                {s.cropType && s.cropType !== s.plantName ? ` · ${s.cropType}` : ""}
+                {s.inferenceTimeMs !== undefined ? ` · ${Math.round(s.inferenceTimeMs)} ms` : ""}
+              </p>
+              {s.explanation && (
+                <div className="inset stack" style={{ gap: 6 }}>
+                  <h3>Visual explanation</h3>
+                  <p>{s.explanation}</p>
+                </div>
+              )}
+              {(isPoorQuality || isUncertain) && (
+                <div className="notice" role="status">
+                  <strong>
+                    {isPoorQuality
+                      ? "Image quality insufficient · "
+                      : "Inconclusive · not a confirmed diagnosis. "}
+                  </strong>
+                  {s.retakeGuidance ||
+                    "Upload a sharp, well-lit leaf photograph showing visible details clearly, or consult a qualified plant specialist."}
+                </div>
+              )}
+              {s.qualityIssues && s.qualityIssues.length > 0 && (
+                <div className="inset">
+                  <h3>Detected image quality issues</h3>
+                  <GuidanceList items={s.qualityIssues} />
+                </div>
+              )}
+              {s.visibleSymptoms && s.visibleSymptoms.length > 0 && (
+                <div className="inset">
+                  <h3>Visible symptoms</h3>
+                  <GuidanceList items={s.visibleSymptoms} />
+                </div>
+              )}
+              {s.imageQuality?.quality_warning && (
+                <div className="notice" role="status">
+                  <strong>Image quality warning · </strong>
+                  This photo may be blurry (blur score: {s.imageQuality.blur_score}). Results may
+                  be less reliable.
+                </div>
+              )}
+              {s.uncertainty?.note && <small>{s.uncertainty.note}</small>}
+              {isEligibleCareGuidance(s) && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    document.getElementById("care")?.scrollIntoView({ behavior: "smooth" })
+                  }
+                >
+                  {s.careGuidance.is_healthy || s.careGuidance.category === "healthy"
+                    ? "View verified routine care guidance ↓"
+                    : "View verified care & prevention guidance ↓"}
+                </button>
+              )}
+              {s.model && (
+                <small>
+                  Engine: {s.model.arch}
+                  {s.matchedKbClass ? ` · Verified KB match: ${s.matchedKbClass}` : " · No verified KB match"}
+                </small>
+              )}
+            </>
+          ) : isReal ? (
             <>
               <p>
                 <strong>{s.plantName}</strong> · {s.confidence}% model confidence
@@ -1456,28 +1824,39 @@ function Report({ scan: s }: { scan: Scan }) {
               </button>
             </>
           )}
-          {!plant && !linkedBackendPlantId && (
+          {!isReal && !plant && !linkedBackendPlantId && (
             <div className="stack" style={{ gap: 4 }}>
               <button className="btn secondary" onClick={() => open(true)}>
                 <Plus />
-                Add plant to My Plants (local only)
+                Add plant to My Plants (local sample only)
               </button>
               <small>
-                Creates a local demo record in this browser only — does not create a backend plant
+                Creates a browser-local sample record only — does not create a backend plant
                 profile for recovery tracking.
               </small>
             </div>
           )}
           {recoveryEligibility.eligible ? (
             <div className="inset stack" style={{ gap: 10 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <HeartPulse size={17} />
-                <h3>Start persistent recovery tracking</h3>
+              <div className="between wrap" style={{ gap: 8 }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <HeartPulse size={17} />
+                  <h3>Start persistent recovery tracking</h3>
+                </div>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={startingJourney}
+                  onClick={() => setCreatingBackendPlant(true)}
+                >
+                  <Plus size={15} />
+                  New saved plant
+                </button>
               </div>
               {plant && (
                 <small role="status">
-                  {plant.name} is a demo/local plant. Select a real backend plant profile below
-                  before starting recovery.
+                  <strong>{plant.name}</strong> is a browser-local sample plant and cannot start
+                  persistent backend recovery. Select or create a saved backend plant below.
                 </small>
               )}
               <label>
@@ -1523,8 +1902,8 @@ function Report({ scan: s }: { scan: Scan }) {
               {!plantsLoading && !plantsError && !selectedBackendPlantId && (
                 <small role="status">
                   {backendPlants.length === 0
-                    ? "No real backend plant profiles exist yet. Create a plant profile in the backend before starting recovery."
-                    : "A real backend plant profile must be selected or created before starting recovery."}
+                    ? "No saved backend plant profiles exist yet. Click New saved plant above to create one."
+                    : "Select a saved backend plant above — or click New saved plant — to start recovery."}
                 </small>
               )}
               <label>
@@ -1582,15 +1961,17 @@ function Report({ scan: s }: { scan: Scan }) {
               <small>
                 {recoveryEligibility.reason === "missing_file"
                   ? "Original uploaded image file is no longer available in this tab. Upload the photo again in the AI Scanner to start a persistent recovery journey."
-                  : recoveryEligibility.reason === "healthy_prediction"
-                    ? "Healthy predictions cannot start a disease-specific recovery journey."
-                    : recoveryEligibility.reason === "uncertain_prediction"
-                      ? "Recovery tracking is unavailable for uncertain predictions. Retake a clear, well-lit leaf photo and scan again."
-                      : recoveryEligibility.reason === "ood_unavailable"
-                        ? "Recovery tracking is unavailable because unsupported-plant (OOD) screening did not run for this scan."
-                        : recoveryEligibility.reason === "legacy_scan"
-                          ? "Demo/legacy scans cannot start a real persistent recovery journey. Run a new scan in the AI Scanner."
-                          : "Recovery tracking is unavailable because a complete supported diagnosis is missing."}
+                      : recoveryEligibility.reason === "healthy_prediction"
+                        ? "Healthy predictions cannot start a disease-specific recovery journey."
+                        : recoveryEligibility.reason === "unsupported_crop"
+                          ? "Persistent disease-specific recovery journeys currently require a verified Tomato, Potato, or Bell Pepper disease class."
+                          : recoveryEligibility.reason === "uncertain_prediction"
+                            ? "Recovery tracking is unavailable for inconclusive or low-certainty assessments. Retake a clear, well-lit leaf photo and scan again."
+                            : recoveryEligibility.reason === "ood_unavailable"
+                              ? "Recovery tracking is unavailable because unsupported-plant (OOD) screening did not run for this scan."
+                              : recoveryEligibility.reason === "legacy_scan"
+                                ? "Demo/legacy scans cannot start a real persistent recovery journey. Run a new scan in the AI Scanner."
+                                : "Recovery tracking is unavailable because a complete supported diagnosis is missing."}
               </small>
               {recoveryEligibility.reason === "missing_file" && (
                 <a className="link" href="#scanner">
@@ -1656,6 +2037,21 @@ function Report({ scan: s }: { scan: Scan }) {
         </section>
       )}
       {add && <PlantForm scan={s} close={() => open(false)} />}
+      {creatingBackendPlant && (
+        <BackendPlantForm
+          close={() => setCreatingBackendPlant(false)}
+          onSaved={(saved) => {
+            setBackendPlants((prev) =>
+              prev.some((p) => p.id === saved.id) ? prev : [saved, ...prev],
+            );
+            setPlantsError(null);
+            setSelectedBackendPlantId(saved.id);
+            scanSubmissionStore.clearError(s.id);
+            setJourneyError(null);
+            setCreatingBackendPlant(false);
+          }}
+        />
+      )}
     </>
   );
 }

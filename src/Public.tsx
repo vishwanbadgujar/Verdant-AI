@@ -18,7 +18,7 @@ export default function Public() {
           <Brand />
           <div className="row">
             <a href="#login">Sign in</a>
-            <a className="btn" href="#register">
+            <a className="btn" href="#dashboard">
               Get started
             </a>
           </div>
@@ -27,11 +27,12 @@ export default function Public() {
           <div>
             <h1>Every Plant Deserves a Healthier Future.</h1>
             <p>
-              Meet your intelligent plant companion. Detect diseases, understand plant health, and
-              guide every plant towards recovery with the power of AI.
+              Upload any clear plant leaf photo for Gemini Vision visual symptom assessment, review
+              verified agricultural care guidance where available, and track visual recovery over
+              time.
             </p>
             <div className="row wrap">
-              <a className="btn" href="#register">
+              <a className="btn" href="#scanner">
                 Analyze Your Plant <ArrowRight />
               </a>
               <a href="#dashboard" className="btn secondary">
@@ -43,7 +44,7 @@ export default function Public() {
             <img src="/leaf2.webp" alt="Tomato leaf" />
             <div>
               <ScanLine />
-              Healthy · 96%<small>Demo analysis</small>
+              Any plant leaf photo<small>Gemini Vision · Verified Care KB</small>
             </div>
           </div>
         </div>
@@ -59,10 +60,10 @@ export default function Public() {
                 <p>
                   {
                     [
-                      "Upload a photograph of your plant.",
-                      "Explore visible symptoms and potential problems.",
-                      "Get personalized plant-care recommendations.",
-                      "Track changes and monitor recovery over time.",
+                      "Upload a clear photograph of any plant leaf (JPEG, PNG, or WebP, up to 10 MB).",
+                      "Run Gemini Vision visual inspection with strict JSON validation, quality checks, and qualitative certainty.",
+                      "Review server-gated care guidance grounded in verified agricultural sources when a verified entry matches.",
+                      "Save plant profiles, log follow-up leaf photos, and compare visual progression metrics over time.",
                     ][i]
                   }
                 </p>
@@ -82,32 +83,32 @@ export default function Public() {
               <p>
                 {
                   [
-                    "Explore visual disease analysis, from discolored tissue to possible environmental causes.",
-                    "Compare scans side by side. Follow a care plan, record actions and review visual scores over time.",
-                    "See recent scans, health scores and care reminders together.",
+                    "Assess visible leaf symptoms across plant species using Gemini Vision with qualitative certainty (high, medium, or low). Non-plant, poor-quality, and ambiguous images fail closed instead of forcing a diagnosis.",
+                    "Attach eligible disease scans to saved plant profiles, add care notes, and compare same-leaf follow-up photos with conservative OpenCV visual metrics.",
+                    "Manage saved plant profiles, review scan verification status, and keep follow-up reminders organized.",
                   ][i]
                 }
               </p>
-              <a href={["#scanner", "#journey/3", "#plants"][i]} className="link">
-                Explore demo <ArrowRight />
+              <a href={["#scanner", "#recovery", "#plants"][i]} className="link">
+                {["Open AI Scanner", "Open Recovery Center", "Open My Plants"][i]} <ArrowRight />
               </a>
             </div>
           </section>
         ))}
         <section className="banner">
-          <h1>Care for what’s already growing.</h1>
+          <h1>Built for transparent, grounded plant screening.</h1>
           <p>
-            Thoughtful watering and timely intervention can reduce plant waste and unnecessary
-            treatments.
+            VERDANT AI focuses on Tomato, Potato, and Bell Pepper leaves and clearly flags when an
+            image is unsupported, uncertain, or needs in-person expert inspection.
           </p>
-          <a href="#register" className="btn secondary">
-            Create account
+          <a href="#scanner" className="btn secondary">
+            Open AI Scanner
           </a>
         </section>
         <footer className="between wrap">
           <Brand />
           <a href="#help">Help & Support</a>
-          <a href="#login">Sign in</a>© Verdant AI · Demo
+          <a href="#login">Sign in</a>© Verdant AI · Plant Intelligence &amp; Recovery
         </footer>
       </div>
     );
@@ -217,9 +218,11 @@ export default function Public() {
         </a>
       </form>
       {terms && (
-        <Modal title="Demo terms" close={() => open(false)}>
-          Data is stored on this device only. Use sample data. The demo does not perform AI
-          diagnosis or create a secure account.
+        <Modal title="Local workspace notice" close={() => open(false)}>
+          Profile and sign-in forms are local previews only and do not create a secure cloud
+          account. Plant disease screening runs on the local FastAPI backend (EfficientNet-B0 with
+          Relative Mahalanobis OOD screening) for 15 classes across Tomato, Potato, and Bell Pepper.
+          Recovery journeys persist in local SQLite storage.
         </Modal>
       )}
     </div>

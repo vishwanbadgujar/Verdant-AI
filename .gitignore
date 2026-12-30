@@ -3,6 +3,7 @@ dist/
 build/
 .cache/
 .env*
+!.env.example
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
@@ -27,6 +28,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Large datasets and generated model artifacts
+# Large datasets, generated model artifacts, and offline evaluation files
 backend/data/raw/
 backend/artifacts/
+backend/evaluation/
+backend/scripts/audit_dataset_duplicates.py
+backend/scripts/benchmark_gemini_eval.py
+backend/tests/test_gemini_eval.py
