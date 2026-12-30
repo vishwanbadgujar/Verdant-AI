@@ -1,2 +1,6 @@
 # AgentPlat packages this default favicon directly from source without LFS hydration.
 favicon.png -filter -diff -merge -text
+leaf0.webp -filter -diff -merge -text
+leaf1.webp -filter -diff -merge -text
+leaf2.webp -filter -diff -merge -text
+p0.webp -filter -diff -merge -text
