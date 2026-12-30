@@ -15,9 +15,9 @@ import { animate } from "framer-motion";
 import { useApp } from "./store";
 import {
   ApiError,
-  getPlantDetail,
   listJourneys,
   listPlants,
+  listScans,
   resolveApiUrl,
   type BackendJourney,
   type BackendPlant,
@@ -26,8 +26,6 @@ import {
 import { Empty, Head, Section } from "./UI";
 import { formatApiPlantRouteId, getScanVerificationBadge } from "./Plants";
 import { Tasks } from "./Calendar";
-
-const MAX_PLANT_DETAIL_FETCHES = 10;
 
 function Count({ n }: { n: number | null }) {
   const [v, set] = useState<number>(n ?? 0);
@@ -110,16 +108,8 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-type PersistedScanItem = {
-  scan: BackendScan;
-  plantId: string;
-  plantName: string;
-};
-
 export default function Dashboard() {
-  const {
-    db: { profile, plants: localPlants, scans: localScans },
-  } = useApp();
+  const { authUser } = useApp();
 
   const [plants, setPlants] = useState<BackendPlant[]>([]);
   const [plantsLoading, setPlantsLoading] = useState(true);
@@ -129,10 +119,10 @@ export default function Dashboard() {
   const [journeysLoading, setJourneysLoading] = useState(true);
   const [journeysError, setJourneysError] = useState<string | null>(null);
 
-  const [recentScans, setRecentScans] = useState<PersistedScanItem[]>([]);
+  const [recentScans, setRecentScans] = useState<BackendScan[]>([]);
+  const [totalScans, setTotalScans] = useState<number>(0);
   const [scansLoading, setScansLoading] = useState(true);
   const [scansError, setScansError] = useState<string | null>(null);
-  const [scansTruncated, setScansTruncated] = useState(false);
 
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -141,71 +131,33 @@ export default function Dashboard() {
 
     setPlantsLoading(true);
     setPlantsError(null);
-    setScansLoading(true);
-    setScansError(null);
-    setScansTruncated(false);
-
     listPlants({ limit: 50 }, undefined, ctrl.signal)
-      .then(async (res) => {
+      .then((res) => {
         if (ctrl.signal.aborted) return;
         setPlants(res.plants);
         setPlantsLoading(false);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setPlants([]);
+        setPlantsError(errorMessage(err, "Could not load your saved plants."));
+        setPlantsLoading(false);
+      });
 
-        const scannedPlants = res.plants.filter((p) => Boolean(p.last_scanned_at));
-        const subset = scannedPlants.slice(0, MAX_PLANT_DETAIL_FETCHES);
-        setScansTruncated(scannedPlants.length > MAX_PLANT_DETAIL_FETCHES);
-
-        if (subset.length === 0) {
-          setRecentScans([]);
-          setScansLoading(false);
-          return;
-        }
-
-        const results = await Promise.allSettled(
-          subset.map((p) => getPlantDetail(p.id, undefined, ctrl.signal)),
-        );
+    setScansLoading(true);
+    setScansError(null);
+    listScans({ limit: 10 }, undefined, ctrl.signal)
+      .then((res) => {
         if (ctrl.signal.aborted) return;
-
-        const seen = new Set<string>();
-        const collected: PersistedScanItem[] = [];
-        let failures = 0;
-
-        for (const r of results) {
-          if (r.status === "fulfilled") {
-            const pName = r.value.plant.name;
-            const pId = r.value.plant.id;
-            for (const scan of r.value.scans) {
-              if (seen.has(scan.id)) continue;
-              seen.add(scan.id);
-              collected.push({ scan, plantId: pId, plantName: pName });
-            }
-          } else {
-            failures++;
-          }
-        }
-
-        collected.sort((a, b) => {
-          const ta = Date.parse(a.scan.captured_at || a.scan.created_at) || 0;
-          const tb = Date.parse(b.scan.captured_at || b.scan.created_at) || 0;
-          return tb - ta;
-        });
-
-        setRecentScans(collected);
-        if (failures > 0 && collected.length === 0) {
-          setScansError("Could not load scan history for saved plants.");
-        } else if (failures > 0) {
-          setScansError(`Some plant scan histories could not be loaded (${failures} failed).`);
-        }
+        setRecentScans(res.scans);
+        setTotalScans(res.total);
         setScansLoading(false);
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        const msg = errorMessage(err, "Could not load saved backend plants.");
-        setPlants([]);
-        setPlantsError(msg);
-        setPlantsLoading(false);
         setRecentScans([]);
-        setScansError(msg);
+        setTotalScans(0);
+        setScansError(errorMessage(err, "Could not load your saved scans."));
         setScansLoading(false);
       });
 
@@ -220,12 +172,12 @@ export default function Dashboard() {
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setJourneys([]);
-        setJourneysError(errorMessage(err, "Could not load saved recovery journeys."));
+        setJourneysError(errorMessage(err, "Could not load your recovery journeys."));
         setJourneysLoading(false);
       });
 
     return () => ctrl.abort();
-  }, [reloadKey]);
+  }, [reloadKey, authUser?.id]);
 
   const savedPlantsCount = !plantsLoading && !plantsError ? plants.length : null;
   const activeJourneysCount =
@@ -236,10 +188,7 @@ export default function Dashboard() {
     !journeysLoading && !journeysError
       ? journeys.filter((j) => j.status === "completed").length
       : null;
-  const persistedScansCount =
-    !scansLoading && !plantsError && (!scansError || recentScans.length > 0)
-      ? recentScans.length
-      : null;
+  const persistedScansCount = !scansLoading && !scansError ? totalScans : null;
 
   const progressionBuckets = [
     "visual_improvement_observed",
@@ -259,24 +208,28 @@ export default function Dashboard() {
   const nonZeroBuckets = progressionBuckets.filter((b) => b.value > 0);
   const totalJourneys = journeys.length;
 
-  const hasBackendError = Boolean(plantsError || journeysError);
+  const hasBackendError = Boolean(plantsError || journeysError || scansError);
   const isFirstUseEmpty =
     !plantsLoading &&
     !journeysLoading &&
-    !plantsError &&
-    !journeysError &&
+    !scansLoading &&
+    !hasBackendError &&
     plants.length === 0 &&
-    journeys.length === 0;
+    journeys.length === 0 &&
+    totalScans === 0;
+
+  const firstName = authUser?.name?.trim().split(/\s+/)[0] || "";
 
   return (
     <>
       <Head
         title={
           <>
-            Good morning, {profile.name.split(" ")[0]}. <Sun className="sun" />
+            {firstName ? `Welcome, ${firstName}.` : "Welcome to Verdant AI."}{" "}
+            <Sun className="sun" />
           </>
         }
-        sub="Live overview of your saved plants, backend scans, and recovery journeys."
+        sub="Your personal plant profiles, saved scans, and recovery journeys."
       >
         <div className="row wrap" style={{ gap: 8 }}>
           {hasBackendError && (
@@ -286,12 +239,12 @@ export default function Dashboard() {
               onClick={() => setReloadKey((k) => k + 1)}
             >
               <RefreshCw size={15} />
-              Retry backend
+              Retry
             </button>
           )}
           <a className="btn" href="#scanner">
             <ScanLine />
-            Scan Plant
+            Scan a leaf
           </a>
         </div>
       </Head>
@@ -301,27 +254,30 @@ export default function Dashboard() {
           ["Saved Plants", savedPlantsCount, "plants"],
           ["Active Journeys", activeJourneysCount, "recovery"],
           ["Completed Journeys", completedJourneysCount, "recovery"],
-          ["Linked Scans", persistedScansCount, "plants"],
+          ["Saved Scans", persistedScansCount, "history"],
         ]}
       />
 
       {isFirstUseEmpty && (
-        <div className="panel row wrap" style={{ justifyContent: "space-between", gap: 12, marginBottom: 20 }}>
+        <div
+          className="panel row wrap"
+          style={{ justifyContent: "space-between", gap: 12, marginBottom: 20 }}
+        >
           <div className="stack" style={{ gap: 4 }}>
-            <strong>Welcome to VERDANT AI</strong>
+            <strong>Your workspace is ready</strong>
             <small>
-              No saved plants or recovery journeys exist in the backend database yet. Create a
-              plant profile or scan a Tomato, Potato, or Bell Pepper leaf to begin.
+              Add your first plant profile or scan a leaf to begin tracking symptoms and visual
+              recovery over time.
             </small>
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
             <a className="btn secondary" href="#plants">
               <Sprout size={15} />
-              Add saved plant
+              Add your first plant
             </a>
             <a className="btn" href="#scanner">
               <ScanLine size={15} />
-              Open AI Scanner
+              Scan a leaf
             </a>
           </div>
         </div>
@@ -349,13 +305,13 @@ export default function Dashboard() {
               </div>
             ) : plantsLoading ? (
               <div className="panel" role="status">
-                <small>Loading saved backend plants…</small>
+                <small>Loading your plants…</small>
               </div>
             ) : plants.length === 0 ? (
               <Empty>
-                No saved backend plants yet.{" "}
+                No plants yet.{" "}
                 <a className="link" href="#plants">
-                  Create your first plant
+                  Add your first plant
                 </a>
               </Empty>
             ) : (
@@ -368,7 +324,11 @@ export default function Dashboard() {
                   >
                     <div className="shot">
                       {p.cover_image_url ? (
-                        <img src={resolveApiUrl(p.cover_image_url)} crossOrigin="use-credentials" alt={p.name} />
+                        <img
+                          src={resolveApiUrl(p.cover_image_url)}
+                          crossOrigin="use-credentials"
+                          alt={p.name}
+                        />
                       ) : (
                         <div className="row" style={{ height: "100%", justifyContent: "center" }}>
                           <Leaf size={28} />
@@ -382,7 +342,7 @@ export default function Dashboard() {
                       <small>
                         {p.last_scanned_at
                           ? `Last scanned ${formatIsoDate(p.last_scanned_at)}`
-                          : "No linked scans yet"}
+                          : "No saved scans yet"}
                       </small>
                     </div>
                   </a>
@@ -392,8 +352,8 @@ export default function Dashboard() {
           </section>
 
           <section className="panel">
-            <Section title="Recent Persisted Scans" to="plants" />
-            {scansError && recentScans.length === 0 ? (
+            <Section title="Recent Saved Scans" to="history" />
+            {scansError ? (
               <div className="stack" role="alert" style={{ gap: 8 }}>
                 <div className="row" style={{ gap: 8 }}>
                   <TriangleAlert size={16} />
@@ -409,31 +369,30 @@ export default function Dashboard() {
                 </button>
               </div>
             ) : scansLoading ? (
-              <small role="status">Loading persisted plant scans…</small>
+              <small role="status">Loading your saved scans…</small>
             ) : recentScans.length === 0 ? (
               <Empty>
-                No persisted plant-linked scans yet. Run an eligible scan in{" "}
+                No saved scans yet.{" "}
                 <a className="link" href="#scanner">
-                  AI Scanner
+                  Scan a leaf
                 </a>{" "}
                 and start a recovery journey to save scan history.
               </Empty>
             ) : (
               <div className="stack" style={{ gap: 10 }}>
-                {scansError && (
-                  <small role="status" style={{ color: "var(--muted)" }}>
-                    {scansError}
-                  </small>
-                )}
-                {recentScans.slice(0, 4).map(({ scan, plantId, plantName }) => {
+                {recentScans.slice(0, 4).map((scan) => {
                   const badge = getScanVerificationBadge(scan);
+                  const plantLabel = scan.linked_plant_name || scan.plant_name || "Unlinked scan";
                   const diagnosisLabel = scan.diagnosis_available
-                    ? `${scan.plant_name ?? "Plant"} · ${scan.disease_name ?? "Classified"}`
-                    : "Uncertain / unverified screening";
+                    ? `${scan.plant_name ?? "Plant"} · ${scan.disease_name ?? "Assessed"}`
+                    : "Inconclusive / unverified screening";
+                  const targetHref = scan.plant_id
+                    ? "#plant/" + formatApiPlantRouteId(scan.plant_id)
+                    : "#history";
                   return (
                     <a
                       key={scan.id}
-                      href={"#plant/" + formatApiPlantRouteId(plantId)}
+                      href={targetHref}
                       className="between record"
                       style={{ gap: 12 }}
                     >
@@ -445,7 +404,7 @@ export default function Dashboard() {
                           alt={diagnosisLabel}
                         />
                         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                          <strong>{plantName}</strong>
+                          <strong>{plantLabel}</strong>
                           <small>{diagnosisLabel}</small>
                           <small>
                             {formatIsoDate(scan.captured_at || scan.created_at)}
@@ -462,11 +421,6 @@ export default function Dashboard() {
                     </a>
                   );
                 })}
-                <small style={{ color: "var(--muted)" }}>
-                  Shows persisted scans linked to saved plants
-                  {scansTruncated ? ` (first ${MAX_PLANT_DETAIL_FETCHES} scanned plants)` : ""}.
-                  Standalone unlinked scans are not exposed by a global backend list endpoint.
-                </small>
               </div>
             )}
           </section>
@@ -494,7 +448,7 @@ export default function Dashboard() {
               <small role="status">Loading recovery journeys…</small>
             ) : totalJourneys === 0 ? (
               <Empty>
-                No recovery journeys saved yet.{" "}
+                No recovery journeys yet.{" "}
                 <a className="link" href="#scanner">
                   Scan a leaf
                 </a>
@@ -566,19 +520,12 @@ export default function Dashboard() {
           <section className="panel">
             <Section title="Care Reminders" to="calendar" />
             <small style={{ color: "var(--muted)", display: "block", marginBottom: 8 }}>
-              Browser-local only — not synced with the backend SQLite database.
+              Optional reminders saved for your account in this browser.
             </small>
-            <Tasks limit={4} />
+            <Tasks limit={4} plants={plants} />
           </section>
         </div>
       </div>
-
-      {(localPlants.length > 0 || localScans.length > 0) && (
-        <small style={{ color: "var(--muted)", display: "block", marginTop: 16 }}>
-          Browser-local sample data ({localPlants.length} plants, {localScans.length} scans in this
-          browser) is excluded from all backend counts above.
-        </small>
-      )}
     </>
   );
 }

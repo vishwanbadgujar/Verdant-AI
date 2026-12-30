@@ -1,12 +1,13 @@
 import Input from "./components/ui/input";
 import { useState } from "react";
-import { toast } from "sonner";
-import { useApp, disclaimer, seed } from "./store";
-import { Head, Modal, Upload, Empty } from "./UI";
+import { LogOut, Sprout } from "lucide-react";
+import { useApp, disclaimer } from "./store";
+import { Head, Empty } from "./UI";
+
 const faq = [
   [
     "How do I scan plants?",
-    "Open AI Scanner, upload a well-lit JPEG, PNG, or WebP leaf photo under 10 MB, optionally link a saved backend plant profile, and run analysis. Images are analyzed by Gemini Vision on the backend; non-plant and low-quality photos are safely rejected or flagged.",
+    "Sign in with Google, open AI Scanner, upload a well-lit JPEG, PNG, or WebP leaf photo under 10 MB, optionally link a saved plant profile, and run analysis. Images are analyzed by Gemini Vision on the backend; non-plant and low-quality photos are safely rejected or flagged.",
   ],
   [
     "Understanding diagnosis reports",
@@ -14,23 +15,24 @@ const faq = [
   ],
   [
     "Recovery tracking guide",
-    "Start a persistent recovery journey from an eligible, verified disease scan linked to a saved backend plant profile. Log care notes and add follow-up photos of the same leaf under similar lighting and framing to inspect conservative OpenCV visual metrics.",
+    "Start a persistent recovery journey from an eligible disease scan linked to a saved plant profile. Log care notes and add follow-up photos of the same leaf under similar lighting and framing to inspect conservative OpenCV visual metrics.",
   ],
   [
-    "Where are my photos stored?",
-    "Saved backend plants, recovery journeys, care notes, and uploaded leaf images are stored locally by the FastAPI server (SQLite and local disk). Browser-only profile settings, reminders, and legacy sample records stay in this browser's local storage.",
+    "Where is my data stored?",
+    "Your saved plants, scans, recovery journeys, care notes, and uploaded leaf images are stored on the backend server isolated to your Google account. UI preferences and optional calendar reminders stay in your browser scoped to your signed-in account.",
   ],
   [
     "How do I change a reminder?",
     "Select the date in Care Calendar and click the task name to edit or delete it.",
   ],
 ];
+
 export default function Account() {
-  const { route, db, update } = useApp(),
+  const { route, db, update, authUser, logout } = useApp(),
     [p, set] = useState(db.profile),
-    [modal, open] = useState(""),
     [q, search] = useState(""),
     [sent, send] = useState(false);
+
   if (route === "help") {
     const list = faq.filter((a) => a.join(" ").toLowerCase().includes(q.toLowerCase()));
     return (
@@ -61,7 +63,7 @@ export default function Account() {
             <h2>Contact support</h2>
             <label>
               Email
-              <Input type="email" required defaultValue={p.email} />
+              <Input type="email" required defaultValue={authUser?.email || ""} />
             </label>
             <label>
               Message
@@ -70,7 +72,7 @@ export default function Account() {
             <button className="btn">Preview submission</button>
             {sent && (
               <p role="status">
-                Form validated. Support email delivery is not connected in this local workspace.
+                Form validated. Email delivery is not connected on this deployment.
               </p>
             )}
           </form>
@@ -79,11 +81,12 @@ export default function Account() {
       </>
     );
   }
+
   return (
     <>
       <Head
         title="Settings"
-        sub="Manage your local profile and browser preferences (not a cloud account)."
+        sub="Manage your Google account session and workspace preferences."
       />
       <form
         onSubmit={(e) => {
@@ -93,22 +96,37 @@ export default function Account() {
       >
         <div className="split">
           <section className="panel stack">
-            <h2>Profile</h2>
-            <div className="row">
-              <img className="avatar" src={p.image} />
-              <Upload label="Change photo" onPhoto={(image) => set({ ...p, image })} />
-            </div>
-            {(["name", "email", "location"] as const).map((k) => (
-              <label className="capitalize" key={k}>
-                {k}
-                <Input
-                  required={k !== "location"}
-                  type={k === "email" ? "email" : "text"}
-                  value={p[k]}
-                  onChange={(e) => set({ ...p, [k]: e.target.value })}
+            <h2>Google Account</h2>
+            <div className="row" style={{ gap: 12 }}>
+              {authUser?.picture ? (
+                <img
+                  className="avatar"
+                  src={authUser.picture}
+                  alt={authUser.name}
+                  referrerPolicy="no-referrer"
                 />
-              </label>
-            ))}
+              ) : (
+                <span className="icon">
+                  <Sprout size={20} />
+                </span>
+              )}
+              <div className="stack" style={{ gap: 2 }}>
+                <strong>{authUser?.name || "Signed-in User"}</strong>
+                <small>{authUser?.email || ""}</small>
+              </div>
+            </div>
+            <label>
+              Location (optional)
+              <Input
+                type="text"
+                placeholder="City, region or growing zone"
+                value={p.location}
+                onChange={(e) => set({ ...p, location: e.target.value })}
+              />
+            </label>
+            <small>
+              Name, email, and profile picture are managed directly by your Google Account.
+            </small>
           </section>
           <section className="panel stack">
             <h2>Preferences</h2>
@@ -126,7 +144,7 @@ export default function Account() {
                 </select>
               </label>
             ))}
-            <small>Regional preferences are saved for future use.</small>
+            <small>Regional preferences are saved per account in this browser.</small>
           </section>
           {[
             ["care", "recovery", "scan"],
@@ -159,70 +177,18 @@ export default function Account() {
         <button className="btn self-start">Save changes</button>
       </form>
       <div className="panel stack blockspace">
-        <h2>Privacy &amp; storage</h2>
+        <h2>Session &amp; data isolation</h2>
         <p>
-          Local browser profile · {db.profile.email} · Saved recovery data is stored separately by
-          the FastAPI backend (SQLite).
+          Signed in as <strong>{authUser?.email || "your Google account"}</strong>. Your plants,
+          scans, and recovery journeys are stored securely on the backend isolated to your account.
         </p>
         <div className="row wrap">
-          <button onClick={() => open("Change password")}>Change password</button>
-          <a
-            className="link"
-            download="verdant-browser-data.json"
-            href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(db))}
-          >
-            Export browser data
-          </a>
-          <button className="danger" onClick={() => open("Reset browser sample data")}>
-            Reset browser sample data
+          <button type="button" className="btn secondary" onClick={() => void logout()}>
+            <LogOut size={16} />
+            Sign out
           </button>
         </div>
       </div>
-      {modal && (
-        <Modal title={modal} close={() => open("")}>
-          {modal === "Change password" ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                if (data.get("password") !== data.get("confirm"))
-                  return toast.error("Passwords do not match");
-                open("");
-                toast("Validated only. No password stored.");
-              }}
-            >
-              <small>Local preview only — no password is stored or authenticated.</small>
-              {["Current password", "New password", "Confirm password"].map((n, i) => (
-                <label key={n}>
-                  {n}
-                  <Input
-                    type="password"
-                    required
-                    minLength={8}
-                    name={["current", "password", "confirm"][i]}
-                  />
-                </label>
-              ))}
-              <button className="btn">Validate change</button>
-            </form>
-          ) : (
-            <>
-              <p>Replace all local changes and photos with sample records?</p>
-              <button
-                className="btn mt-4"
-                onClick={() => {
-                  const data = seed();
-                  set(data.profile);
-                  update(data, "Browser sample data restored");
-                  open("");
-                }}
-              >
-                Reset all data
-              </button>
-            </>
-          )}
-        </Modal>
-      )}
     </>
   );
 }

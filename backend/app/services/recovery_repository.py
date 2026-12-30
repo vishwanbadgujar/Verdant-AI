@@ -640,6 +640,39 @@ class RecoveryRepository:
                 raise NotFoundError("Scan image not found.")
             return str(row["image_rel_path"]), str(row["image_mime_type"])
 
+    def list_scans(
+        self,
+        *,
+        owner_id: str = DEFAULT_OWNER_ID,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return paginated scans owned strictly by ``owner_id`` plus total count."""
+        with self._read_conn() as conn:
+            total = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM scans WHERE owner_id = ?;",
+                    (owner_id,),
+                ).fetchone()[0]
+            )
+            rows = conn.execute(
+                """
+                SELECT s.*, p.name AS linked_plant_name
+                FROM scans s
+                LEFT JOIN plants p ON p.id = s.plant_id AND p.owner_id = s.owner_id
+                WHERE s.owner_id = ?
+                ORDER BY s.captured_at DESC, s.created_at DESC
+                LIMIT ? OFFSET ?;
+                """,
+                (owner_id, limit, offset),
+            ).fetchall()
+            results: list[dict[str, Any]] = []
+            for r in rows:
+                item = _row_to_scan_public(r)
+                item["linked_plant_name"] = r["linked_plant_name"]
+                results.append(item)
+            return results, total
+
     def _insert_scan_tx(self, conn: sqlite3.Connection, scan_data: dict[str, Any]) -> dict[str, Any]:
         scan_id = scan_data["id"]
         conn.execute(

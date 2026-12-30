@@ -29,16 +29,38 @@ import {
   X,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
-import { Context, useApp, load, key, go, type Scan, type Data, relative } from "./store";
-import { getCurrentUser, logoutSession, type AuthUser } from "./api";
+import {
+  Context,
+  useApp,
+  emptyUserState,
+  loadUserState,
+  saveUserState,
+  go,
+  type Scan,
+  type Data,
+  relative,
+} from "./store";
+import {
+  getCurrentUser,
+  listJourneys,
+  listPlants,
+  listScans,
+  logoutSession,
+  type AuthUser,
+  type BackendJourney,
+  type BackendPlant,
+  type BackendScan,
+} from "./api";
 import { Brand, Empty, Modal } from "./UI";
 import Dashboard from "./Dashboard";
-import Plants from "./Plants";
-const Scanner = lazy(() => import("./Scanner"));
-const Recovery = lazy(() => import("./Recovery"));
+import Plants, { formatApiPlantRouteId } from "./Plants";
+import Scanner, { resetScannerMemory } from "./Scanner";
+import Recovery, { formatApiJourneyRouteId, resetRecoveryMemory } from "./Recovery";
 import Calendar from "./Calendar";
+
 const Account = lazy(() => import("./Account"));
 const Public = lazy(() => import("./Public"));
+
 const links = [
   ["Overview", "dashboard", "Dashboard", LayoutDashboard],
   ["Plant Intelligence", "scanner", "AI Scanner", ScanLine],
@@ -49,6 +71,7 @@ const links = [
   ["Account", "settings", "Settings", Settings],
   ["", "help", "Help & Support", CircleHelp],
 ] as const;
+
 function Loading() {
   return (
     <div className="stack p-6" role="status" aria-label="Loading page">
@@ -58,6 +81,7 @@ function Loading() {
     </div>
   );
 }
+
 function Shell({ health }: { health: BackendHealthState }) {
   const { db, update, route, authUser, logout } = useApp(),
     p = db.profile;
@@ -65,10 +89,15 @@ function Shell({ health }: { health: BackendHealthState }) {
     [animateDrawer, setAnimateDrawer] = useState(false),
     [popup, show] = useState(""),
     [q, set] = useState("");
+  const [searchPlants, setSearchPlants] = useState<BackendPlant[]>([]);
+  const [searchJourneys, setSearchJourneys] = useState<BackendJourney[]>([]);
+  const [searchScans, setSearchScans] = useState<BackendScan[]>([]);
+
   function setDrawerOpen(next: boolean, animate = true) {
     setAnimateDrawer(animate);
     open(next);
   }
+
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
@@ -89,6 +118,23 @@ function Shell({ health }: { health: BackendHealthState }) {
       mq.removeEventListener("change", handleBreakpoint);
     };
   }, []);
+
+  useEffect(() => {
+    if (popup !== "Search" && popup !== "Notifications") return;
+    const ctrl = new AbortController();
+    Promise.allSettled([
+      listPlants({ limit: 50 }, undefined, ctrl.signal),
+      listJourneys({}, undefined, ctrl.signal),
+      listScans({ limit: 20 }, undefined, ctrl.signal),
+    ]).then(([pRes, jRes, sRes]) => {
+      if (ctrl.signal.aborted) return;
+      setSearchPlants(pRes.status === "fulfilled" ? pRes.value.plants : []);
+      setSearchJourneys(jRes.status === "fulfilled" ? jRes.value.journeys : []);
+      setSearchScans(sRes.status === "fulfilled" ? sRes.value.scans : []);
+    });
+    return () => ctrl.abort();
+  }, [popup, authUser?.id]);
+
   const active =
     route === "report"
       ? "history"
@@ -97,43 +143,86 @@ function Shell({ health }: { health: BackendHealthState }) {
         : route === "plant"
           ? "plants"
           : route;
-  const notifications = [
+
+  const notifications: [string, string, string][] = [
     ...(p.care
       ? db.tasks
           .filter((t) => !t.done)
           .slice(0, 3)
-          .map((t) => [t.name, relative(t.date), "calendar"])
+          .map((t): [string, string, string] => [t.name, relative(t.date), "calendar"])
       : []),
-    ...(p.scan && db.scans.length
-      ? [[db.scans[0].name, "Report available", "report/" + db.scans[0].id]]
+    ...(p.scan && searchScans.length > 0
+      ? [
+          [
+            searchScans[0].linked_plant_name || searchScans[0].plant_name || "Saved scan",
+            searchScans[0].disease_name || searchScans[0].prediction_status,
+            searchScans[0].plant_id
+              ? "plant/" + formatApiPlantRouteId(searchScans[0].plant_id)
+              : "history",
+          ] as [string, string, string],
+        ]
       : []),
     ...(p.recovery
-      ? db.journeys
-          .filter((j) => !j.done)
-          .slice(0, 1)
-          .map((j) => [j.name, "Recovery in progress", "journey/" + j.id])
+      ? searchJourneys
+          .filter((j) => j.status === "active")
+          .slice(0, 2)
+          .map(
+            (j): [string, string, string] => [
+              `${j.baseline_crop} · ${j.baseline_disease}`,
+              "Recovery in progress",
+              "journey/" + formatApiJourneyRouteId(j.id),
+            ],
+          )
       : []),
   ];
-  const results =
+
+  const results: [string, string, string][] =
     popup === "Search"
       ? [
-          ...db.plants.map((t) => [t.name, t.species, "plant/" + t.id]),
-          ...links.map((l) => [l[2], l[0], l[1]]),
-          ...db.scans.map((s) => [s.name, s.condition + " · " + s.date, "report/" + s.id]),
+          ...searchPlants.map(
+            (t): [string, string, string] => [
+              t.name,
+              t.species || "Saved plant",
+              "plant/" + formatApiPlantRouteId(t.id),
+            ],
+          ),
+          ...searchJourneys.map(
+            (j): [string, string, string] => [
+              `${j.baseline_crop} · ${j.baseline_disease}`,
+              j.status === "completed" ? "Completed journey" : "Active journey",
+              "journey/" + formatApiJourneyRouteId(j.id),
+            ],
+          ),
+          ...searchScans.map(
+            (s): [string, string, string] => [
+              s.linked_plant_name || s.plant_name || "Saved scan",
+              s.disease_name || s.prediction_status,
+              s.plant_id ? "plant/" + formatApiPlantRouteId(s.plant_id) : "history",
+            ],
+          ),
+          ...links.map((l): [string, string, string] => [l[2], l[0], l[1]]),
         ].filter((a) => a.join(" ").toLowerCase().includes(q.toLowerCase()))
       : notifications;
-  const displayName = authUser?.name || p.name;
-  const displayEmail = authUser?.email || "Signed in";
-  const displayAvatar = authUser?.picture || p.image;
+
+  const displayName = authUser?.name || "Signed-in User";
+  const displayEmail = authUser?.email || "";
+  const displayAvatar = authUser?.picture || "";
   const profile = (
     <>
-      <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+      {displayAvatar ? (
+        <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+      ) : (
+        <span className="icon">
+          <Sprout size={18} />
+        </span>
+      )}
       <span>
         <strong>{displayName}</strong>
         <small>{displayEmail}</small>
       </span>
     </>
   );
+
   return (
     <div
       className={
@@ -258,7 +347,13 @@ function Shell({ health }: { health: BackendHealthState }) {
               {!db.read && notifications.length > 0 && <i />}
             </button>
             <button aria-label="Account" onClick={() => show("Account")}>
-              <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+              {displayAvatar ? (
+                <img className="avatar" src={displayAvatar} alt="" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="icon">
+                  <Sprout size={18} />
+                </span>
+              )}
               <ChevronDown size={15} />
             </button>
           </div>
@@ -295,16 +390,16 @@ function Shell({ health }: { health: BackendHealthState }) {
                 {popup === "Search" && (
                   <Input
                     autoFocus
-                    placeholder="Search plants, scans and pages"
+                    placeholder="Search your plants, scans and pages"
                     value={q}
                     onChange={(e) => set(e.target.value)}
                   />
                 )}
                 {!results.length && (
-                  <Empty>{popup === "Search" ? "No results" : "No notifications"}</Empty>
+                  <Empty>{popup === "Search" ? "No matching records" : "No notifications"}</Empty>
                 )}
-                {results.map(([name, desc, path]) => (
-                  <a key={path + name} href={"#" + path} className="between record">
+                {results.map(([name, desc, path], idx) => (
+                  <a key={`${path}-${name}-${idx}`} href={"#" + path} className="between record">
                     {name}
                     <small>{desc}</small>
                   </a>
@@ -314,7 +409,7 @@ function Shell({ health }: { health: BackendHealthState }) {
           </Modal>
         )}
         <motion.main
-          key={location.hash}
+          key={`${authUser?.id || "anon"}:${location.hash}`}
           initial={{ opacity: 0.4, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}
@@ -335,25 +430,39 @@ function Shell({ health }: { health: BackendHealthState }) {
             )}
           </Suspense>
           <footer>
-            Verdant AI · Plant Intelligence &amp; Recovery · <a href="#home">Landing page</a>
+            Verdant AI · Plant Intelligence &amp; Recovery · <a href="#home">Home</a>
           </footer>
         </motion.main>
       </div>
     </div>
   );
 }
+
 const PUBLIC_ROUTES = new Set(["home", "login", "register", "forgot", "help"]);
 
 export default function App() {
-  const [db, set] = useState(load),
+  const [db, setDb] = useState<Data>(emptyUserState),
     [hash, nav] = useState(location.hash),
-    [draft, setDraft] = useState<Scan>(),
-    [authUser, setAuthUser] = useState<AuthUser | null>(null),
+    [draft, setDraft] = useState<Scan | undefined>(undefined),
+    [authUser, setAuthUserState] = useState<AuthUser | null>(null),
     [authLoading, setAuthLoading] = useState(true);
   const pendingRouteRef = useRef<string>("dashboard");
+  const activeUserIdRef = useRef<string | null>(null);
   const health = useBackendHealth();
   const [route = "home", id = ""] = hash.slice(1).split("/").filter(Boolean);
   const isPublic = PUBLIC_ROUTES.has(route);
+
+  function setAuthUser(nextUser: AuthUser | null) {
+    const nextId = nextUser?.id ?? null;
+    if (activeUserIdRef.current !== nextId) {
+      resetScannerMemory();
+      resetRecoveryMemory();
+      setDraft(undefined);
+      activeUserIdRef.current = nextId;
+      setDb(loadUserState(nextId));
+    }
+    setAuthUserState(nextUser);
+  }
 
   function rememberPostLoginRoute(targetHash: string) {
     const clean = targetHash.replace(/^#/, "").trim();
@@ -373,7 +482,7 @@ export default function App() {
     try {
       await logoutSession();
     } catch {
-      // Clear local auth view state even if server session is already gone.
+      // Clear local session view even if server session was already invalidated.
     }
     setAuthUser(null);
     pendingRouteRef.current = "dashboard";
@@ -382,11 +491,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    try {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(db));
-    } catch {
-      toast.warning("Browser storage unavailable. Changes are temporary.");
-    }
     const change = () => {
       nav(location.hash);
       window.scrollTo(0, 0);
@@ -421,14 +525,17 @@ export default function App() {
 
   function update(patch: Partial<Data>, message?: string) {
     const next = { ...db, ...patch };
-    set(next);
+    setDb(next);
+    const uid = authUser?.id;
+    if (!uid) return;
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      saveUserState(uid, next);
       if (message) toast.success(message);
     } catch {
       toast.error("Browser storage unavailable or full. Changes are temporary.");
     }
   }
+
   return (
     <MotionConfig reducedMotion="user">
       <Context.Provider
@@ -471,7 +578,7 @@ export default function App() {
               </Suspense>
             </div>
           ) : (
-            <Shell key={hash} health={health} />
+            <Shell key={`${authUser?.id || "anon"}:${hash}`} health={health} />
           )}
         </div>
       </Context.Provider>

@@ -4,7 +4,6 @@ import {
   Camera,
   UploadCloud,
   HeartPulse,
-  Check,
   Plus,
   TriangleAlert,
   Sprout,
@@ -26,8 +25,8 @@ import {
   type OodInfo,
   type PredictionResponse,
 } from "./api";
-import { Head, Upload, Demo, Badge, Empty } from "./UI";
-import { BackendPlantForm, PlantForm } from "./Plants";
+import { Head, Upload, Empty } from "./UI";
+import { BackendPlantForm } from "./Plants";
 
 const DEFAULT_SUPPORTED_CROPS = ["Tomato", "Potato", "Bell Pepper"];
 const BACKEND_PLANT_PREFIX = "api:";
@@ -138,6 +137,12 @@ export function createScanSubmissionStore(
     }
   }
 
+  function clearAll(): void {
+    states.clear();
+    pendingSet.clear();
+    listeners.clear();
+  }
+
   return {
     getSnapshot,
     subscribe,
@@ -145,12 +150,23 @@ export function createScanSubmissionStore(
     succeed,
     fail,
     clearError,
+    clearAll,
     isPending: (scanId: string) => pendingSet.has(scanId),
     listenerCount: (scanId: string) => listeners.get(scanId)?.size ?? 0,
   };
 }
 
 const scanSubmissionStore = createScanSubmissionStore(pendingScanSubmissions);
+
+/** Clear all in-memory uploaded files, previews, and pending scan submissions on logout or account switch. */
+export function resetScannerMemory(): void {
+  lastUploadedFile = null;
+  lastUploadedPreview = "";
+  scanFiles.clear();
+  pendingScanSubmissions.clear();
+  pendingSubmissionIntents.clear();
+  scanSubmissionStore.clearAll();
+}
 
 export function cacheScanFile(
   scanId: string,
@@ -1014,7 +1030,7 @@ function OodRejectedCard({
 }
 
 export default function Scanner() {
-  const { db, id, route, setDraft, draft } = useApp(),
+  const { id, route, setDraft, draft } = useApp(),
     [pid, select] = useState(id),
     [backendPlants, setBackendPlants] = useState<BackendPlant[]>([]),
     [backendPlantsLoading, setBackendPlantsLoading] = useState(false),
@@ -1032,7 +1048,6 @@ export default function Scanner() {
   const backendPlant = selectedBackendId
     ? backendPlants.find((p) => p.id === selectedBackendId)
     : undefined;
-  const plant = selectedBackendId ? undefined : db.plants.find((p) => p.id === pid);
 
   useEffect(() => {
     if (route === "report") return;
@@ -1067,12 +1082,12 @@ export default function Scanner() {
   }, [analyzing]);
 
   if (route === "report") {
-    const s = db.scans.find((x) => x.id === id) || (draft?.id === id ? draft : null);
+    const s = draft?.id === id ? draft : null;
     return s ? (
       <Report scan={s} />
     ) : (
       <Empty>
-        Unsaved report unavailable. <a href="#scanner">Start a new scan</a>
+        Transient report unavailable. <a href="#scanner">Start a new scan</a>
       </Empty>
     );
   }
@@ -1115,8 +1130,8 @@ export default function Scanner() {
       const scanId = "VA-" + uid();
       const scan = buildScanFromResponse(result, {
         id: scanId,
-        pid: selectedBackendId ? pid : plant?.id || "",
-        plantNameFallback: backendPlant?.name || plant?.name,
+        pid: selectedBackendId ? pid : "",
+        plantNameFallback: backendPlant?.name,
         image,
         date: today(),
       });
@@ -1264,15 +1279,6 @@ export default function Scanner() {
                     ))}
                   </optgroup>
                 )}
-                {db.plants.length > 0 && (
-                  <optgroup label="Browser-local sample plants (no persistent recovery)">
-                    {db.plants.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} (local only)
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
               </select>
               {backendPlantsError && (
                 <div className="row wrap" style={{ gap: 8 }} role="status">
@@ -1292,14 +1298,8 @@ export default function Scanner() {
               )}
               {!backendPlantsLoading && !backendPlantsError && backendPlants.length === 0 && !pid && (
                 <small role="status">
-                  No saved backend plants yet. Click <strong>New saved plant</strong> to create one
-                  for persistent recovery tracking.
-                </small>
-              )}
-              {plant && (
-                <small role="status">
-                  <strong>{plant.name}</strong> is a browser-local sample plant and cannot start
-                  persistent backend recovery. Select or create a saved plant above.
+                  No saved plants yet. Click <strong>New saved plant</strong> to create one for
+                  persistent recovery tracking.
                 </small>
               )}
             </div>
@@ -1346,8 +1346,7 @@ export default function Scanner() {
 }
 
 function Report({ scan: s }: { scan: Scan }) {
-  const { db, update, setDraft } = useApp(),
-    [add, open] = useState(false),
+  const { setDraft } = useApp(),
     [retrying, setRetrying] = useState(false),
     [retryError, setRetryError] = useState<string | null>(null),
     [backendPlants, setBackendPlants] = useState<BackendPlant[]>([]),
@@ -1366,13 +1365,6 @@ function Report({ scan: s }: { scan: Scan }) {
       () => scanSubmissionStore.getSnapshot(s.id).error,
     ),
     submittingRef = useRef(false),
-    saved = db.scans.some((x) => x.id === s.id),
-    linkedBackendPlantId = getBackendPlantId(s.pid),
-    plant = linkedBackendPlantId ? undefined : db.plants.find((p) => p.id === s.pid),
-    existing =
-      !s.isRealPrediction && s.pid
-        ? db.journeys.find((j) => j.pid === s.pid && !j.done)
-        : undefined,
     isReal = Boolean(s.isRealPrediction),
     isGemini = s.provider === "gemini_vision",
     // Non-plant / OOD ALWAYS takes strict rendering priority over uncertain and normal diagnosis states.
@@ -1395,10 +1387,7 @@ function Report({ scan: s }: { scan: Scan }) {
           s.predictionStatus === "uncertain"
         : s.predictionStatus === "uncertain" || Boolean(s.uncertainty?.is_uncertain)),
     originalFile = scanFiles.get(s.id) ?? null,
-    recoveryEligibility = getRecoveryBaselineEligibility(s, originalFile),
-    healthy = s.score >= 80,
-    blight = s.condition === "Early Blight",
-    spot = blight || s.condition === "Leaf spot";
+    recoveryEligibility = getRecoveryBaselineEligibility(s, originalFile);
 
   useEffect(() => {
     if (!recoveryEligibility.eligible) return;
@@ -1554,23 +1543,6 @@ function Report({ scan: s }: { scan: Scan }) {
     );
   }
 
-  function save() {
-    if (isOod) return;
-    update(
-      {
-        scans: saved ? db.scans : [s, ...db.scans],
-        plants: db.plants.map((p) => {
-          if (p.id !== s.pid || saved) return p;
-          // Preserve existing plant health score on real predictions because
-          // backend inference returns classification confidence, not severity.
-          return isReal ? { ...p, scanned: s.date } : { ...p, score: s.score, scanned: s.date };
-        }),
-        read: false,
-      },
-      "Scan saved",
-    );
-  }
-
   return (
     <>
       <Head
@@ -1581,18 +1553,7 @@ function Report({ scan: s }: { scan: Scan }) {
         <a href="#scanner" className="btn secondary">
           Scan another plant
         </a>
-        <button disabled={saved} className="btn" onClick={() => save()}>
-          {saved ? (
-            <>
-              <Check />
-              Saved
-            </>
-          ) : (
-            "Save scan"
-          )}
-        </button>
       </Head>
-      {!isReal && <Demo />}
       {isOodUnavailable && (
         <div className="notice row" role="alert">
           <TriangleAlert />
@@ -1652,7 +1613,7 @@ function Report({ scan: s }: { scan: Scan }) {
               {isUncertain ? "Uncertain prediction" : "AI classification"}
             </span>
           ) : (
-            <Badge score={s.score} />
+            <span className="badge s3">Unverified</span>
           )}
           <h1>
             {isGemini
@@ -1799,42 +1760,7 @@ function Report({ scan: s }: { scan: Scan }) {
               )}
             </>
           ) : (
-            <>
-              <p>
-                {s.confidence}% sample confidence ·{" "}
-                {healthy ? "No visible damage" : s.score < 50 ? "High severity" : "Moderate severity"}
-              </p>
-              <progress max="100" value={s.confidence} />
-              <h3>Visual symptom analysis</h3>
-              <p>
-                {healthy
-                  ? "Even coloration with no apparent lesions."
-                  : spot
-                    ? "Brown lesions, yellowing around affected areas and irregular discoloration."
-                    : s.condition === "Dry tips"
-                      ? "Browning along leaf tips and edges."
-                      : "Drooping foliage and loss of firmness."}{" "}
-                Sample affected area: {healthy ? "0" : s.score < 50 ? "28" : "12"}%.
-              </p>
-              <button
-                className="link"
-                onClick={() => document.getElementById("care")?.scrollIntoView({ behavior: "smooth" })}
-              >
-                View treatment recommendations ↓
-              </button>
-            </>
-          )}
-          {!isReal && !plant && !linkedBackendPlantId && (
-            <div className="stack" style={{ gap: 4 }}>
-              <button className="btn secondary" onClick={() => open(true)}>
-                <Plus />
-                Add plant to My Plants (local sample only)
-              </button>
-              <small>
-                Creates a browser-local sample record only — does not create a backend plant
-                profile for recovery tracking.
-              </small>
-            </div>
+            <small>Run a new scan in the AI Scanner to get a verified Gemini Vision assessment.</small>
           )}
           {recoveryEligibility.eligible ? (
             <div className="inset stack" style={{ gap: 10 }}>
@@ -1853,12 +1779,6 @@ function Report({ scan: s }: { scan: Scan }) {
                   New saved plant
                 </button>
               </div>
-              {plant && (
-                <small role="status">
-                  <strong>{plant.name}</strong> is a browser-local sample plant and cannot start
-                  persistent backend recovery. Select or create a saved backend plant below.
-                </small>
-              )}
               <label>
                 Backend plant profile
                 <select
@@ -1951,11 +1871,6 @@ function Report({ scan: s }: { scan: Scan }) {
                     : "Start recovery tracking"}
               </button>
             </div>
-          ) : existing ? (
-            <a className="btn" href={"#journey/" + existing.id}>
-              <HeartPulse />
-              View recovery journey
-            </a>
           ) : (
             <div className="inset stack" style={{ gap: 6 }} role="status">
               <small>
@@ -1982,61 +1897,7 @@ function Report({ scan: s }: { scan: Scan }) {
           )}
         </div>
       </div>
-      {!isReal && spot && s.image === "/leaf0.webp" && (
-        <div className="split panel blockspace">
-          {["Original", "Illustrative affected regions"].map((n, i) => (
-            <div key={n}>
-              <h3>{n}</h3>
-              <div className={"analysis " + (i ? "highlight" : "")}>
-                <img src={s.image} alt={n} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {isReal ? (
-        <CareGuidanceSection scan={s} />
-      ) : (
-        <section className="panel blockspace stack" id="care">
-          <h2>{s.condition} · Care recommendations</h2>
-          <p>
-            {blight
-              ? "Early blight is a fungal disease of tomatoes, favored by warm, wet conditions and splashing water."
-              : healthy
-                ? "No obvious stress in this scenario. Continue monitoring new growth."
-                : spot
-                  ? "Leaf spots may result from fungal or bacterial infections, particularly in damp, crowded conditions."
-                  : "Water stress, heat or damaged roots can affect moisture uptake."}
-          </p>
-          <div className="cards">
-            {[
-              [
-                "Immediate actions",
-                "Inspect both sides of leaves. Isolate if contagion is suspected. Remove badly affected material only when appropriate.",
-              ],
-              [
-                "Care adjustments",
-                "Check soil moisture before watering. Improve airflow and confirm appropriate light exposure.",
-              ],
-              [
-                "Treatment & prevention",
-                blight
-                  ? "Mulch to reduce soil splash, rotate tomatoes and avoid overhead watering. Ask a local extension specialist about fungicides labeled for tomato early blight. Follow protective equipment and harvest interval instructions."
-                  : spot
-                    ? "Keep leaves dry, sanitize tools and confirm the cause with an expert before applying any product."
-                    : "Check drainage and adjust watering gradually. Avoid unnecessary pesticides.",
-              ],
-            ].map(([title, text]) => (
-              <div className="inset" key={title}>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </div>
-            ))}
-          </div>
-          <small>{disclaimer}</small>
-        </section>
-      )}
-      {add && <PlantForm scan={s} close={() => open(false)} />}
+      <CareGuidanceSection scan={s} />
       {creatingBackendPlant && (
         <BackendPlantForm
           close={() => setCreatingBackendPlant(false)}

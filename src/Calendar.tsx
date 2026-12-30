@@ -1,15 +1,27 @@
 import Input from "./components/ui/input";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Droplets, ScanLine, Search, Plus, ChevronLeft, ChevronRight, Check } from "lucide-react";
 import { useApp, today, relative, date, type Task, uid } from "./store";
+import { listPlants, type BackendPlant } from "./api";
 import { Head, Section, Modal, Empty } from "./UI";
+
 const types = ["Watering", "Inspection", "Follow-up"];
 const sorted = (tasks: Task[]) =>
   [...tasks].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-function Edit({ task, close }: { task: Task; close: () => void }) {
+
+function Edit({
+  task,
+  plants,
+  close,
+}: {
+  task: Task;
+  plants: BackendPlant[];
+  close: () => void;
+}) {
   const { db, update } = useApp(),
     [t, set] = useState(task),
     exists = db.tasks.some((x) => x.id === t.id);
+
   function save(remove = false) {
     update(
       {
@@ -24,6 +36,7 @@ function Edit({ task, close }: { task: Task; close: () => void }) {
     );
     close();
   }
+
   return (
     <Modal title={exists ? "Edit reminder" : "Add care task"} close={close}>
       <form
@@ -40,7 +53,7 @@ function Edit({ task, close }: { task: Task; close: () => void }) {
           Plant
           <select value={t.pid} onChange={(e) => set({ ...t, pid: e.target.value })}>
             <option value="">All plants</option>
-            {db.plants.map((p) => (
+            {plants.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
@@ -85,16 +98,19 @@ function Edit({ task, close }: { task: Task; close: () => void }) {
     </Modal>
   );
 }
+
 export function Tasks({
   limit,
   pid,
   day,
   upcoming = false,
+  plants = [],
 }: {
   limit?: number;
   pid?: string;
   day?: string;
   upcoming?: boolean;
+  plants?: BackendPlant[];
 }) {
   const { db, update } = useApp(),
     [edit, set] = useState<Task>();
@@ -111,7 +127,7 @@ export function Tasks({
     <>
       {list.length ? (
         list.map((t) => {
-          const i = types.indexOf(t.type),
+          const i = Math.max(0, types.indexOf(t.type)),
             Icon = [Droplets, Search, ScanLine][i];
           return (
             <div key={t.id} className={"row task t" + i}>
@@ -145,17 +161,32 @@ export function Tasks({
           );
         })
       ) : (
-        <Empty>No tasks scheduled</Empty>
+        <Empty>No reminders scheduled yet.</Empty>
       )}
-      {edit && <Edit task={edit} close={() => set(undefined)} />}
+      {edit && <Edit task={edit} plants={plants} close={() => set(undefined)} />}
     </>
   );
 }
+
 export default function Calendar() {
   const { db, id } = useApp(),
     [day, pick] = useState(today()),
     [mode, choose] = useState("Month"),
-    [open, show] = useState(!!id);
+    [open, show] = useState(!!id),
+    [plants, setPlants] = useState<BackendPlant[]>([]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    listPlants({ limit: 100 }, undefined, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setPlants(res.plants);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setPlants([]);
+      });
+    return () => ctrl.abort();
+  }, []);
+
   const base = new Date(day + "T12:00"),
     month = mode === "Month",
     start = new Date(base);
@@ -168,6 +199,7 @@ export default function Calendar() {
       pick(today(0, base));
     } else pick(today(n * (mode === "Week" ? 7 : 1), base));
   }
+
   return (
     <>
       <Head title="Care Calendar" sub="Plan watering, inspections and follow-up scans.">
@@ -223,7 +255,7 @@ export default function Calendar() {
                         .filter((t) => t.date === d)
                         .map((t) => (
                           <i
-                            className={"t" + types.indexOf(t.type) + (t.done ? " done" : "")}
+                            className={"t" + Math.max(0, types.indexOf(t.type)) + (t.done ? " done" : "")}
                             key={t.id}
                           >
                             {t.name}
@@ -247,15 +279,16 @@ export default function Calendar() {
       <div className="split blockspace">
         <section className="panel">
           <h2>{date(day)} · Daily agenda</h2>
-          <Tasks day={day} />
+          <Tasks day={day} plants={plants} />
         </section>
         <section className="panel">
           <h2>Upcoming tasks</h2>
-          <Tasks upcoming />
+          <Tasks upcoming plants={plants} />
         </section>
       </div>
       {open && (
         <Edit
+          plants={plants}
           close={() => show(false)}
           task={{
             id: uid(),

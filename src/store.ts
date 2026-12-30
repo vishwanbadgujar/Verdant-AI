@@ -12,27 +12,21 @@ import type {
   TopKPrediction,
   UncertaintyInfo,
 } from "./api";
+
 export const today = (offset = 0, base = new Date()) => {
   const d = new Date(base);
   d.setDate(d.getDate() + offset);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
 export const date = (s: string) =>
   new Date(s + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
 export const relative = (s: string) =>
   s === today() ? "Today" : s === today(-1) ? "Yesterday" : date(s);
+
 export const uid = () => crypto.randomUUID().slice(0, 8);
-export type Plant = {
-  id: string;
-  name: string;
-  species: string;
-  image: string;
-  location: string;
-  added: string;
-  notes: string;
-  score: number;
-  scanned: string;
-};
+
 export type Scan = {
   id: string;
   pid: string;
@@ -73,15 +67,7 @@ export type Scan = {
   inferenceTimeMs?: number;
   model?: ModelInfo;
 };
-export type Entry = { date: string; image: string; score: number; note: string };
-export type Journey = {
-  id: string;
-  pid: string;
-  name: string;
-  condition: string;
-  entries: Entry[];
-  done: boolean;
-};
+
 export type Task = {
   id: string;
   pid: string;
@@ -91,117 +77,34 @@ export type Task = {
   done: boolean;
   time: string;
 };
+
+export type UserPreferences = {
+  location: string;
+  units: string;
+  language: string;
+  zone: string;
+  dark: boolean;
+  compact: boolean;
+  care: boolean;
+  recovery: boolean;
+  scan: boolean;
+};
+
+export type Data = {
+  tasks: Task[];
+  profile: UserPreferences;
+  collapsed: boolean;
+  read: boolean;
+};
+
 export const statuses = ["Healthy", "Needs Attention", "Critical", "Unscanned"];
 export const status = (n: number) => (n < 0 ? 3 : n >= 80 ? 0 : n >= 50 ? 1 : 2);
-export function seed() {
-  const plants: Plant[] = [
-    "Monstera Deliciosa",
-    "Snake Plant",
-    "Peace Lily",
-    "Tomato Plant",
-    "Money Plant",
-    "Aloe Vera",
-    "Fiddle Leaf Fig",
-    "Boston Fern",
-    "Rubber Plant",
-    "Basil",
-    "Spider Plant",
-    "Calathea",
-  ].map((name, i) => ({
-    id: String(i),
-    name,
-    image: `/p${i}.webp`,
-    species: [
-      "Monstera deliciosa",
-      "Dracaena trifasciata",
-      "Spathiphyllum wallisii",
-      "Solanum lycopersicum",
-      "Epipremnum aureum",
-      "Aloe barbadensis",
-      "Ficus lyrata",
-      "Nephrolepis exaltata",
-      "Ficus elastica",
-      "Ocimum basilicum",
-      "Chlorophytum comosum",
-      "Goeppertia orbifolia",
-    ][i],
-    score: [96, 92, 68, 72, 95, 89, 93, 62, 97, 38, 90, 87][i],
-    scanned: today(-[0, 2, 1, 0, 3, 4, 4, 5, 6, 7, 8, 9][i]),
-    location: i % 2 ? "Balcony" : "Living room",
-    notes: "",
-    added: today(-45 - i),
-  }));
-  const scans: Scan[] = Array.from({ length: 24 }, (_, i) => {
-    const p = plants[i % 12],
-      old = i >= 12;
-    return {
-      pid: p.id,
-      id: `VA-${3204 - i}`,
-      name: p.name,
-      image: i === 15 ? "/leaf0.webp" : p.image,
-      date: old ? today(-10 - (i % 12)) : p.scanned,
-      condition:
-        (
-          { 2: "Leaf spot", 3: "Early Blight", 7: "Dry tips", 9: "Leaf wilt" } as Record<
-            number,
-            string
-          >
-        )[i % 12] || "Healthy",
-      confidence: 97 - (i % 7),
-      score: old ? p.score - 8 : p.score,
-    };
-  }).sort((a, b) => b.date.localeCompare(a.date));
-  const tasks: Task[] = [
-    "Water Monstera",
-    "Check Peace Lily leaves",
-    "Review Tomato Plant recovery",
-    "Inspect Snake Plant soil",
-    "Water Aloe Vera",
-    "Scan Boston Fern",
-    "Water Money Plant",
-  ].map((name, i) => ({
-    name,
-    id: String(i),
-    pid: String([0, 2, 3, 1, 5, 7, 4][i]),
-    type: [
-      "Watering",
-      "Inspection",
-      "Follow-up",
-      "Inspection",
-      "Watering",
-      "Follow-up",
-      "Watering",
-    ][i],
-    date: today([0, 0, 1, 2, 3, 5, 8][i]),
-    time: ["09:00", "14:00", "10:00", "11:00", "08:00", "09:30", "08:30"][i],
-    done: false,
-  }));
-  const journeys: Journey[] = [3, 2, 9, 1].map((n, i) => {
-    const p = plants[n];
-    return {
-      id: p.id,
-      pid: p.id,
-      name: p.name,
-      condition: n === 1 ? "Dry tips" : scans.find((s) => s.pid === p.id)!.condition,
-      done: i === 3,
-      entries: [i === 2 ? 55 : 35, 48, 56, p.score].map((score, k) => ({
-        date: today(k * 2 - 6, new Date(p.scanned + "T12:00")),
-        score,
-        image: n === 3 ? (k < 2 ? "/leaf0.webp" : "/leaf1.webp") : p.image,
-        note: ["Initial scan", "Care plan started", "Follow-up scan", "Latest comparison"][k],
-      })),
-    };
-  });
+
+export function emptyUserState(): Data {
   return {
-    plants,
-    scans,
-    tasks,
-    journeys,
+    tasks: [],
     profile: {
-      name: "Alex Morgan",
-      email: "alex@example.com",
-      image: "/avatar.jpg",
-      location: "Portland, OR",
+      location: "",
       units: "Metric",
       language: "English (US)",
       zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -212,28 +115,79 @@ export function seed() {
       scan: true,
     },
     collapsed: false,
-    read: false,
+    read: true,
   };
 }
-export type Data = ReturnType<typeof seed>;
-export const key = "verdant-v1";
-export function load(): Data {
+
+const PREFS_KEY_PREFIX = "verdant-prefs:";
+
+export function prefsKeyForUser(userId: string): string {
+  return `${PREFS_KEY_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+/**
+ * Load only UI preferences and user-created browser reminders scoped to the
+ * signed-in Google user ID. Never loads demo data, auth tokens, or backend
+ * plant/scan/journey records from localStorage.
+ */
+export function loadUserState(userId: string | null): Data {
+  const defaults = emptyUserState();
+  if (!userId) return defaults;
   try {
-    return JSON.parse(localStorage.getItem(key) || "null") || seed();
+    const raw = localStorage.getItem(prefsKeyForUser(userId));
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Data>;
+    const tasks = Array.isArray(parsed.tasks)
+      ? parsed.tasks.filter(
+          (t): t is Task =>
+            Boolean(t) &&
+            typeof t.id === "string" &&
+            typeof t.name === "string" &&
+            typeof t.date === "string" &&
+            typeof t.time === "string" &&
+            typeof t.type === "string" &&
+            typeof t.done === "boolean" &&
+            typeof t.pid === "string",
+        )
+      : [];
+    const p: Partial<UserPreferences> =
+      parsed.profile && typeof parsed.profile === "object" ? parsed.profile : {};
+    return {
+      tasks,
+      profile: {
+        location: typeof p.location === "string" ? p.location : defaults.profile.location,
+        units: typeof p.units === "string" ? p.units : defaults.profile.units,
+        language: typeof p.language === "string" ? p.language : defaults.profile.language,
+        zone: typeof p.zone === "string" ? p.zone : defaults.profile.zone,
+        dark: typeof p.dark === "boolean" ? p.dark : defaults.profile.dark,
+        compact: typeof p.compact === "boolean" ? p.compact : defaults.profile.compact,
+        care: typeof p.care === "boolean" ? p.care : defaults.profile.care,
+        recovery: typeof p.recovery === "boolean" ? p.recovery : defaults.profile.recovery,
+        scan: typeof p.scan === "boolean" ? p.scan : defaults.profile.scan,
+      },
+      collapsed: typeof parsed.collapsed === "boolean" ? parsed.collapsed : false,
+      read: typeof parsed.read === "boolean" ? parsed.read : true,
+    };
   } catch {
-    return seed();
+    return defaults;
   }
 }
+
+export function saveUserState(userId: string, data: Data): void {
+  localStorage.setItem(prefsKeyForUser(userId), JSON.stringify(data));
+}
+
 export const go = (route: string) => {
   location.hash = route;
 };
+
 export const Context = createContext<{
   db: Data;
   update: (patch: Partial<Data>, message?: string) => void;
   route: string;
   id: string;
   draft?: Scan;
-  setDraft: (s: Scan) => void;
+  setDraft: (s: Scan | undefined) => void;
   authUser: AuthUser | null;
   authLoading: boolean;
   setAuthUser: (u: AuthUser | null) => void;
@@ -241,9 +195,12 @@ export const Context = createContext<{
   consumePostLoginRoute: () => string;
   rememberPostLoginRoute: (hash: string) => void;
 }>(null!);
+
 export const useApp = () => useContext(Context);
+
 export const disclaimer =
   "Verdant AI provides AI-assisted visual plant-health assessments. Results are indicative and should not replace expert agricultural or horticultural advice.";
+
 export async function photo(file?: File) {
   if (!file) return;
   try {

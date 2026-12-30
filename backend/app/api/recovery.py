@@ -366,6 +366,27 @@ def update_journey_status(
 # --- Safe Stored Image Streaming ---
 
 
+@router.get("/api/scans")
+def list_scans(
+    request: Request,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    """Return paginated persisted scans owned strictly by the signed-in user."""
+    svc = _get_recovery_service(request)
+    scans, total = svc.repository.list_scans(
+        owner_id=user.id, limit=limit, offset=offset
+    )
+    return {
+        "count": len(scans),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "scans": scans,
+    }
+
+
 @router.get("/api/recovery/images/{scan_id}")
 def get_scan_image(
     request: Request,

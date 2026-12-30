@@ -42,6 +42,7 @@ from app.api.recovery import (  # noqa: E402
     get_scan_image,
     list_journeys,
     list_plants,
+    list_scans,
     start_recovery_journey,
     update_journey_status,
     update_plant,
@@ -312,9 +313,25 @@ class TestSessionsAndUserIsolation(unittest.TestCase):
                 scan_a = started["scan"]["id"]
                 note_a = add_care_note(req, journey_a, CareNoteCreateBody(note="Watered soil"), user=user_a)["id"]
 
-                # Bob sees ZERO of Alice's plants or journeys.
+                # Bob sees ZERO of Alice's plants, scans, or journeys.
                 self.assertEqual(list_plants(req, limit=50, offset=0, user=user_b)["count"], 0)
                 self.assertEqual(list_journeys(req, plant_id=None, status=None, user=user_b)["count"], 0)
+                bob_scans = list_scans(req, limit=50, offset=0, user=user_b)
+                self.assertEqual(bob_scans["count"], 0)
+                self.assertEqual(bob_scans["total"], 0)
+                self.assertEqual(bob_scans["scans"], [])
+
+                # Alice sees her scan with linked plant name.
+                alice_scans = list_scans(req, limit=50, offset=0, user=user_a)
+                self.assertEqual(alice_scans["count"], 1)
+                self.assertEqual(alice_scans["total"], 1)
+                self.assertEqual(alice_scans["scans"][0]["id"], scan_a)
+                self.assertEqual(alice_scans["scans"][0]["linked_plant_name"], "Alice Tomato")
+
+                # Pagination respects limit/offset cleanly.
+                paged = list_scans(req, limit=1, offset=1, user=user_a)
+                self.assertEqual(paged["count"], 0)
+                self.assertEqual(paged["total"], 1)
 
                 # Every single targeted operation by Bob against Alice's IDs returns 404.
                 for fn in (
@@ -349,6 +366,14 @@ class TestSessionsAndUserIsolation(unittest.TestCase):
                 self.assertEqual(get_plant_detail(req, plant_a["id"], user=user_a)["plant"]["id"], plant_a["id"])
                 img = get_scan_image(req, scan_a, user=user_a)
                 self.assertEqual(img.media_type, "image/png")
+
+                # Deleting Alice's plant retains her historical scan with plant_id=None, still visible only to Alice.
+                delete_plant(req, plant_a["id"], user=user_a)
+                retained = list_scans(req, limit=50, offset=0, user=user_a)
+                self.assertEqual(retained["total"], 1)
+                self.assertIsNone(retained["scans"][0]["plant_id"])
+                self.assertIsNone(retained["scans"][0]["linked_plant_name"])
+                self.assertEqual(list_scans(req, limit=50, offset=0, user=user_b)["total"], 0)
 
         asyncio.run(_run())
 

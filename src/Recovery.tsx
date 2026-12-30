@@ -13,16 +13,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  AreaChart,
-  Area,
-  ResponsiveContainer,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from "recharts";
-import { useApp, type Journey, date, today, relative, statuses, status } from "./store";
+import { useApp, date } from "./store";
 import {
   ApiError,
   listJourneys,
@@ -41,7 +32,7 @@ import {
   type ProgressionComparison,
   type VisualMetrics,
 } from "./api";
-import { Head, Demo, Modal, Upload, Empty, Section } from "./UI";
+import { Head, Modal, Upload, Empty, Section } from "./UI";
 
 export const API_JOURNEY_PREFIX = "api:";
 
@@ -366,6 +357,12 @@ export function createFollowUpSubmissionStore(
     }
   }
 
+  function clearAll(): void {
+    states.clear();
+    pendingSet.clear();
+    listeners.clear();
+  }
+
   return {
     getSnapshot,
     subscribe,
@@ -373,6 +370,7 @@ export function createFollowUpSubmissionStore(
     succeed,
     fail,
     clearError,
+    clearAll,
     isPending: (journeyId: string) => pendingSet.has(journeyId),
     listenerCount: (journeyId: string) => listeners.get(journeyId)?.size ?? 0,
     stateCount: () => states.size,
@@ -380,6 +378,13 @@ export function createFollowUpSubmissionStore(
 }
 
 const followUpSubmissionStore = createFollowUpSubmissionStore(pendingFollowUps);
+
+/** Clear all in-memory follow-up intent and pending state on logout or account switch. */
+export function resetRecoveryMemory(): void {
+  followUpIntents.clear();
+  pendingFollowUps.clear();
+  followUpSubmissionStore.clearAll();
+}
 
 export function buildFollowUpIntentSignature(
   journeyId: string,
@@ -456,16 +461,12 @@ export function isDisplayableFollowUpCareGuidance(
   );
 }
 
-const delta = (j: Journey) => j.entries.at(-1)!.score - j.entries[0].score;
-const demoState = (j: Journey) =>
-  j.done ? "Completed" : delta(j) > 0 ? "Improving" : delta(j) < 0 ? "Inspect again" : "Monitoring";
-
 function backendCardImage(j: BackendJourney): string {
   return resolveApiUrl(`/api/recovery/images/${encodeURIComponent(j.baseline_scan_id)}`);
 }
 
 export default function Recovery() {
-  const { db, route, id } = useApp(),
+  const { route, id } = useApp(),
     [filter, set] = useState("All"),
     [apiJourneys, setApiJourneys] = useState<BackendJourney[]>([]),
     [apiLoading, setApiLoading] = useState(true),
@@ -501,19 +502,13 @@ export default function Recovery() {
     if (apiJourneyId) {
       return <RealJourneyDetail journeyId={apiJourneyId} />;
     }
-    const journey = db.journeys.find((j) => j.id === id);
-    return journey ? (
-      <DemoDetail j={journey} />
-    ) : (
+    return (
       <Empty>
-        <a href="#recovery">Back to Recovery Center</a>
+        Recovery journey not found. <a href="#recovery">Back to Recovery Center</a>
       </Empty>
     );
   }
 
-  const demoList = db.journeys.filter(
-    (j) => filter === "All" || (filter === "Monitoring" ? !j.done : demoState(j) === filter),
-  );
   const realList = apiJourneys.filter((j) => {
     if (filter === "All") return true;
     if (filter === "Monitoring") return j.status === "active";
@@ -632,43 +627,19 @@ export default function Recovery() {
         </div>
       ) : (
         <Empty>
-          {apiJourneys.length === 0
-            ? "No saved recovery journeys yet. Start one from an eligible disease scan in the AI Scanner."
-            : "No saved recovery journeys match this filter."}
+          {apiJourneys.length === 0 ? (
+            <>
+              No recovery journeys yet. Start one from an eligible disease scan in{" "}
+              <a className="link" href="#scanner">
+                AI Scanner
+              </a>
+              .
+            </>
+          ) : (
+            "No saved recovery journeys match this filter."
+          )}
         </Empty>
       )}
-
-      <div className="blockspace">
-        <Demo />
-        <Section title={filter === "All" ? "Demo journeys (local storage)" : `Demo · ${filter}`}>
-          {filter !== "All" && <button onClick={() => set("All")}>Show all</button>}
-        </Section>
-        <div className="cards">
-          {demoList.map((j) => {
-            const last = j.entries.at(-1)!;
-            return (
-              <a className="panel journey" href={"#journey/" + j.id} key={j.id}>
-                <img className="feature" src={last.image} alt={j.name} />
-                <div className="between">
-                  <h2>{j.name}</h2>
-                  <span className="badge s3">Demo</span>
-                </div>
-                <p>
-                  {j.condition} → {statuses[status(last.score)]} ({last.score}/100)
-                </p>
-                <progress value={last.score} max="100" />
-                <small>
-                  {demoState(j)} · Updated {relative(last.date)}
-                </small>
-                <span className="link">
-                  View demo journey <ArrowRight />
-                </span>
-              </a>
-            );
-          })}
-        </div>
-        {!demoList.length && <Empty>No demo journeys match this filter.</Empty>}
-      </div>
     </>
   );
 }
@@ -1516,210 +1487,6 @@ function RealJourneyDetail({ journeyId }: { journeyId: string }) {
             )}
             <button type="submit" className="btn" disabled={noteBusy || !noteText.trim()}>
               {noteBusy ? "Saving…" : "Save care note"}
-            </button>
-          </form>
-        </Modal>
-      )}
-    </>
-  );
-}
-
-function DemoDetail({ j }: { j: Journey }) {
-  const { db, update } = useApp(),
-    [side, toggle] = useState(false),
-    [pos, move] = useState(50),
-    [modal, show] = useState(""),
-    [image, set] = useState(""),
-    [note, text] = useState("");
-  const first = j.entries[0],
-    last = j.entries.at(-1)!,
-    diff = delta(j),
-    [score, rate] = useState(last.score);
-  function close() {
-    show("");
-    set("");
-    text("");
-  }
-  function save(next: Journey, follow = false) {
-    const latest = next.entries.at(-1)!;
-    update(
-      {
-        journeys: db.journeys.map((x) => (x.id === j.id ? next : x)),
-        ...(follow
-          ? {
-              plants: db.plants.map((p) =>
-                p.id === j.pid ? { ...p, score: latest.score, scanned: today() } : p,
-              ),
-              read: false,
-            }
-          : {}),
-      },
-      "Journey updated",
-    );
-    close();
-  }
-  return (
-    <>
-      <Head
-        title={j.name}
-        sub={`${j.condition} · ${demoState(j)}`}
-        parent={["Recovery Center", "recovery"]}
-      >
-        {!j.done && (
-          <>
-            <button className="btn secondary" onClick={() => show("Log care")}>
-              Log care
-            </button>
-            <button className="btn" onClick={() => show("Add follow-up scan")}>
-              <ScanLine />
-              Add follow-up scan
-            </button>
-          </>
-        )}
-      </Head>
-      <Demo />
-      <div className="split">
-        <section className="panel">
-          <Section title="Visual comparison">
-            <button className="link" onClick={() => toggle(!side)}>
-              <ArrowLeftRight />
-              {side ? "Slider" : "Side by side"}
-            </button>
-          </Section>
-          <div className={"compare " + (side ? "side" : "")}>
-            <img src={first.image} alt="Initial scan" />
-            <img
-              src={last.image}
-              alt="Latest scan"
-              style={side ? {} : { clipPath: `inset(0 0 0 ${pos}%)` }}
-            />
-            {!side && (
-              <>
-                <span style={{ left: pos + "%" }}>
-                  <ArrowLeftRight />
-                </span>
-                <input
-                  type="range"
-                  aria-label="Compare images"
-                  value={pos}
-                  onChange={(e) => move(+e.target.value)}
-                />
-              </>
-            )}
-          </div>
-          <div className="between mt-3">
-            <small>Initial · {date(first.date)}</small>
-            <small>Latest · {date(last.date)}</small>
-          </div>
-        </section>
-        <section className="panel stack">
-          <h2>Visual condition</h2>
-          <div className="row">
-            <h1>{last.score}/100</h1>
-            <strong>
-              {diff > 0 ? "+" : ""}
-              {diff} points
-            </strong>
-          </div>
-          <ResponsiveContainer width="100%" height={228}>
-            <AreaChart data={j.entries.map((e) => ({ ...e, label: date(e.date) }))}>
-              <defs>
-                <linearGradient id="area" x2="0" y2="1">
-                  <stop stopColor="#21865a" stopOpacity=".45" />
-                  <stop offset="1" stopColor="#21865a" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              <CartesianGrid vertical={false} strokeDasharray="4 5" />
-              <XAxis dataKey="label" fontSize={12} />
-              <YAxis width={30} fontSize={12} domain={[0, 100]} />
-              <Tooltip contentStyle={{ color: "#123d2b" }} />
-              <Area
-                type="monotone"
-                stroke="#21865a"
-                strokeWidth={3}
-                fill="url(#area)"
-                dataKey="score"
-                dot={{ r: 5 }}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </section>
-      </div>
-      <section className="inset blockspace">
-        <h2>Recovery insights</h2>
-        <p>
-          {diff > 0
-            ? "The latest visual score suggests less visible damage than at the first scan."
-            : diff < 0
-              ? "The latest score is lower. Inspect new growth and review your care plan."
-              : "Add another scan to track changes."}{" "}
-          These illustrative scores and visible changes do not independently prove biological
-          recovery.
-        </p>
-      </section>
-      <section className="panel">
-        <Section title="Journey timeline">
-          <button className="link" onClick={() => save({ ...j, done: !j.done })}>
-            {j.done ? "Resume journey" : "Mark complete"}
-          </button>
-        </Section>
-        {j.entries.map((e, i) => (
-          <div className="row record" key={i}>
-            <img src={e.image} className="thumb" />
-            <div>
-              <h3>
-                Day {1 + Math.round((Date.parse(e.date) - Date.parse(first.date)) / 86400000)} ·{" "}
-                {date(e.date)}
-              </h3>
-              <p>{e.note}</p>
-            </div>
-            <strong className="ml-auto">{e.score}/100</strong>
-          </div>
-        ))}
-      </section>
-      {modal && (
-        <Modal title={modal} close={close}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              save(
-                {
-                  ...j,
-                  entries: [
-                    ...j.entries,
-                    {
-                      date: today(),
-                      score: image ? score : last.score,
-                      image: image || last.image,
-                      note: note || "Follow-up scan",
-                    },
-                  ],
-                },
-                !!image,
-              );
-            }}
-          >
-            {modal !== "Log care" && (
-              <>
-                {image && <img className="feature" src={image} />}
-                <Upload onPhoto={set} />
-                <label>
-                  Illustrative condition score · {score}/100
-                  <input type="range" value={score} onChange={(e) => rate(+e.target.value)} />
-                </label>
-                <small>Choose a demo score. Photos are not analyzed.</small>
-              </>
-            )}
-            <label>
-              Care notes
-              <textarea
-                required={modal === "Log care"}
-                value={note}
-                onChange={(e) => text(e.target.value)}
-              />
-            </label>
-            <button className="btn" disabled={modal !== "Log care" && !image}>
-              Add entry
             </button>
           </form>
         </Modal>

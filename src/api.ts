@@ -1,5 +1,3 @@
-import type { Plant, Journey, Scan } from "./store";
-
 export const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
   "http://127.0.0.1:8000";
@@ -386,8 +384,17 @@ export type BackendScan = {
   model: ModelInfo;
   inference_time_ms: number;
   analysis?: BackendScanAnalysis | null;
+  linked_plant_name?: string | null;
   captured_at: string;
   created_at: string;
+};
+
+export type BackendScanListResponse = {
+  count: number;
+  total: number;
+  limit: number;
+  offset: number;
+  scans: BackendScan[];
 };
 
 export type JourneyStatus = "active" | "completed";
@@ -678,6 +685,22 @@ export async function getPlantDetail(
   return data;
 }
 
+export async function listScans(
+  params: { limit?: number; offset?: number } = {},
+  baseUrl: string = API_BASE_URL,
+  signal?: AbortSignal,
+): Promise<BackendScanListResponse> {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.offset !== undefined) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  const { data } = await apiRequestWithResponse<BackendScanListResponse>(
+    `/api/scans${qs ? `?${qs}` : ""}`,
+    { baseUrl, signal },
+  );
+  return data;
+}
+
 export async function createPlant(
   input: BackendPlantCreateInput,
   baseUrl: string = API_BASE_URL,
@@ -869,31 +892,4 @@ export async function updateJourneyStatus(
     },
   );
   return data;
-}
-
-// Legacy client helper retained for future backend route integration.
-export function createClient(base: string) {
-  async function request<T>(path: string, body?: FormData | Plant): Promise<T> {
-    const res = await fetch(
-      `${base}/api/${path}`,
-      body
-        ? {
-            method: "POST",
-            ...(body instanceof FormData
-              ? { body }
-              : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
-          }
-        : {},
-    );
-    if (!res.ok) throw Error(`Request failed (${res.status})`);
-    return res.json();
-  }
-  return {
-    scan: (data: FormData) => request<Scan>("scan", data),
-    plants: () => request<Plant[]>("plants"),
-    addPlant: (plant: Plant) => request<Plant>("plants", plant),
-    recovery: () => request<Journey[]>("recovery"),
-    followUp: (data: FormData) => request<Journey>("recovery/follow-up", data),
-    history: () => request<Scan[]>("history"),
-  };
 }

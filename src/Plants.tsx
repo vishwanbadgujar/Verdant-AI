@@ -1,11 +1,10 @@
 import Input from "./components/ui/input";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Plus,
   LayoutGrid,
   List,
   ArrowUpRight,
-  ChevronRight,
   ScanLine,
   Pencil,
   Trash2,
@@ -15,10 +14,11 @@ import {
   Leaf,
 } from "lucide-react";
 import { toast } from "sonner";
-import { type Plant, type Scan, useApp, go, relative, today, status, uid, date } from "./store";
+import { useApp, go } from "./store";
 import {
   ApiError,
   listPlants,
+  listScans,
   createPlant,
   getPlantDetail,
   updatePlant,
@@ -30,8 +30,7 @@ import {
   type BackendPlantUpdateInput,
   type BackendScan,
 } from "./api";
-import { Head, Section, Modal, Upload, Filter, Badge, Empty, Demo } from "./UI";
-import { Tasks } from "./Calendar";
+import { Head, Section, Modal, Empty } from "./UI";
 
 export const API_PLANT_PREFIX = "api:";
 
@@ -47,7 +46,11 @@ export function getScanVerificationBadge(scan: BackendScan): {
     if (a.image_quality_sufficient === false || a.assessment_status === "poor_quality") {
       return { label: "Poor quality", badgeClass: "s2" };
     }
-    if (a.inconclusive === true || a.assessment_status === "inconclusive" || a.certainty === "low") {
+    if (
+      a.inconclusive === true ||
+      a.assessment_status === "inconclusive" ||
+      a.certainty === "low"
+    ) {
       return { label: "Inconclusive", badgeClass: "s1" };
     }
     if (a.assessment_status === "assessed" && scan.diagnosis_available === true) {
@@ -179,67 +182,7 @@ function formatIsoDateTime(iso: string | null | undefined): string {
   });
 }
 
-export function Cards({
-  plants,
-  mini = false,
-  list = false,
-  showDemoBadge = false,
-}: {
-  plants: Plant[];
-  mini?: boolean;
-  list?: boolean;
-  showDemoBadge?: boolean;
-}) {
-  const { db } = useApp();
-  return plants.length ? (
-    <div className={list ? "stack" : "cards"}>
-      {plants.map((p) => {
-        const t = db.tasks
-          .filter((t) => t.pid === p.id && !t.done)
-          .sort((a, b) => a.date.localeCompare(b.date))[0];
-        return (
-          <a key={p.id} href={"#plant/" + p.id} className={"plant panel " + (list ? "list" : "")}>
-            <div className="shot">
-              <img src={p.image} alt={p.name} />
-              {showDemoBadge ? <span className="badge s3">Demo</span> : <Badge score={p.score} />}
-            </div>
-            <div className="info">
-              <div className="between">
-                <h3>{p.name}</h3>
-                <ArrowUpRight />
-              </div>
-              <p className="italic">{p.species}</p>
-              <div className="between score">
-                <strong>
-                  <HeartPulse />
-                  {p.score < 0 ? "—" : p.score + "%"}
-                </strong>
-                <small>
-                  {p.scanned
-                    ? `Scanned ${relative(p.scanned).replace(/Today|Yesterday/, (s) => s.toLowerCase())}`
-                    : "No scans"}
-                </small>
-              </div>
-              {!mini && (
-                <small>Next care: {t ? relative(t.date) + " · " + t.type : "Not scheduled"}</small>
-              )}
-            </div>
-          </a>
-        );
-      })}
-    </div>
-  ) : (
-    <Empty>No demo plants match your filters.</Empty>
-  );
-}
-
-function BackendPlantCards({
-  plants,
-  list = false,
-}: {
-  plants: BackendPlant[];
-  list?: boolean;
-}) {
+function BackendPlantCards({ plants, list = false }: { plants: BackendPlant[]; list?: boolean }) {
   return (
     <div className={list ? "stack" : "cards"}>
       {plants.map((p) => (
@@ -250,12 +193,17 @@ function BackendPlantCards({
         >
           <div className="shot">
             {p.cover_image_url ? (
-              <img src={resolveApiUrl(p.cover_image_url)} crossOrigin="use-credentials" alt={p.name} />
+              <img
+                src={resolveApiUrl(p.cover_image_url)}
+                crossOrigin="use-credentials"
+                alt={p.name}
+              />
             ) : (
               <div
                 style={{
                   width: "100%",
-                  height: list ? "100%" : "180px",
+                  height: "100%",
+                  minHeight: 160,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -263,7 +211,7 @@ function BackendPlantCards({
                   color: "var(--muted)",
                 }}
               >
-                <Leaf size={32} />
+                <Leaf size={36} />
               </div>
             )}
             <span className="badge">Saved</span>
@@ -273,7 +221,7 @@ function BackendPlantCards({
               <h3>{p.name}</h3>
               <ArrowUpRight />
             </div>
-            <p className="italic">{p.species || "Species not set"}</p>
+            <p className="italic">{p.species || "Species not specified"}</p>
             <div className="between score">
               <small>{p.location || "No location"}</small>
               <small>
@@ -298,61 +246,46 @@ export function BackendPlantForm({
   close: () => void;
   onSaved: (saved: BackendPlant) => void;
 }) {
-  const [name, setName] = useState(plant?.name ?? ""),
-    [species, setSpecies] = useState(plant?.species ?? ""),
-    [location, setLocation] = useState(plant?.location ?? ""),
-    [notes, setNotes] = useState(plant?.notes ?? ""),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState<{ message: string; status?: number } | null>(null),
-    submittingRef = useRef(false);
+  const [name, setName] = useState(plant?.name ?? "");
+  const [species, setSpecies] = useState(plant?.species ?? "");
+  const [location, setLocation] = useState(plant?.location ?? "");
+  const [notes, setNotes] = useState(plant?.notes ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; status?: number } | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (submittingRef.current) return;
-    const payload = plant
-      ? normalizePlantUpdatePayload({ name, species, location, notes })
-      : normalizePlantCreatePayload({ name, species, location, notes });
+    const payload = normalizePlantCreatePayload({ name, species, location, notes });
     if (!payload) {
       setError({ message: "Plant name must not be empty." });
       return;
     }
-
-    submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const saved = plant
         ? await updatePlant(plant.id, payload)
-        : await createPlant(payload as BackendPlantCreateInput);
+        : await createPlant(payload);
       toast.success(plant ? "Plant profile updated." : "Plant profile created.");
       onSaved(saved);
     } catch (err) {
       const classified = classifyPlantError(err);
       setError({ message: classified.message, status: classified.status });
-    } finally {
-      submittingRef.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <Modal title={plant ? "Edit saved plant" : "Add plant (backend)"} close={close}>
+    <Modal title={plant ? "Edit saved plant" : "Add plant profile"} close={close}>
       <form onSubmit={handleSubmit}>
-        <small>
-          Saved to the Verdant AI backend for scanning and persistent recovery tracking.
-        </small>
         <label>
           Plant name
           <Input
             required
-            pattern=".*\S.*"
-            placeholder="e.g. Patio Tomato #1"
+            placeholder="e.g. Patio Tomato"
             disabled={busy}
             value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setError(null);
-            }}
+            onChange={(e) => setName(e.target.value)}
           />
         </label>
         <label>
@@ -399,108 +332,6 @@ export function BackendPlantForm({
   );
 }
 
-export function Records({ scans, mini = false }: { scans: Scan[]; mini?: boolean }) {
-  return scans.length ? (
-    <div className={"records " + (mini ? "mini" : "")}>
-      <div className="tr">
-        <span>Plant</span>
-        <span>Condition</span>
-        <span>Date</span>
-        {!mini && <span>Confidence</span>}
-        <span>Status</span>
-        <span />
-      </div>
-      {scans.map((s) => (
-        <a href={"#report/" + s.id} key={s.id} className="tr" title="View report">
-          <strong className="row">
-            <img src={s.image} alt="" />
-            {s.name}
-          </strong>
-          <span>{s.condition}</span>
-          <span>{relative(s.date)}</span>
-          {!mini && <span>{s.confidence}%</span>}
-          <Badge score={s.score} />
-          <ChevronRight />
-        </a>
-      ))}
-    </div>
-  ) : (
-    <Empty>No scans found.</Empty>
-  );
-}
-
-export function PlantForm({
-  plant,
-  close,
-  scan,
-}: {
-  plant?: Plant;
-  close: () => void;
-  scan?: Scan;
-}) {
-  const { db, update, setDraft } = useApp();
-  const [p, set] = useState<Plant>(
-    plant || {
-      id: uid(),
-      name: scan?.name || "",
-      species: scan?.name === "Tomato Plant" ? "Solanum lycopersicum" : "",
-      location: "",
-      notes: "",
-      image: scan?.image || "",
-      added: today(),
-      score: scan?.score ?? -1,
-      scanned: scan?.date || "",
-    },
-  );
-  return (
-    <Modal title={plant ? "Edit demo plant" : "Add local demo plant"} close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const next = { ...p, name: p.name.trim(), image: p.image || "/leaf2.webp" };
-          const relink = <T extends { pid: string; name: string }>(s: T) =>
-            s.pid === p.id ? { ...s, name: next.name } : s;
-          const linked = scan ? { ...scan, pid: p.id, name: next.name } : undefined;
-          update(
-            {
-              plants: plant
-                ? db.plants.map((x) => (x.id === p.id ? next : x))
-                : [next, ...db.plants],
-              journeys: db.journeys.map(relink),
-              scans: linked
-                ? [linked, ...db.scans.filter((s) => s.id !== linked.id)]
-                : db.scans.map(relink),
-            },
-            plant ? "Plant updated" : "Plant added",
-          );
-          if (linked) setDraft(linked);
-          close();
-          if (!plant && !scan) go("plant/" + p.id);
-        }}
-      >
-        <div className="row">
-          {p.image && <img className="thumb" src={p.image} />}
-          <Upload onPhoto={(image) => set({ ...p, image })} />
-        </div>
-        {(["name", "species", "location", "added", "notes"] as const).map((k, i) => (
-          <label key={k}>
-            {["Plant name", "Species", "Location", "Date added", "Personal notes"][i]}
-            <Input
-              required={i === 0 || i === 3}
-              pattern={i === 0 ? ".*\\S.*" : undefined}
-              type={i === 3 ? "date" : "text"}
-              max={today()}
-              value={p[k]}
-              onChange={(e) => set({ ...p, [k]: e.target.value })}
-            />
-          </label>
-        ))}
-        <button className="btn">{plant ? "Save changes" : "Add plant"}</button>
-      </form>
-    </Modal>
-  );
-}
-
 function RealPlantDetail({ plantId }: { plantId: string }) {
   const [detail, setDetail] = useState<BackendPlantDetailResponse | null>(null),
     [loading, setLoading] = useState(true),
@@ -541,7 +372,7 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
     try {
       const res = await deletePlant(plantId);
       toast.success(
-        `Plant deleted (${res.removed_journeys} journey${res.removed_journeys === 1 ? "" : "s"} removed, ${res.retained_scans} scan${res.retained_scans === 1 ? "" : "s"} retained).`,
+        `Plant deleted (${res.removed_journeys} journey${res.removed_journeys === 1 ? "" : "s"} removed, ${res.retained_scans} scan${res.retained_scans === 1 ? "" : "s"} retained in Diagnosis History).`,
       );
       go("plants");
     } catch (err) {
@@ -605,7 +436,7 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
     <>
       <Head
         title={plant.name}
-        sub={plant.species || "Saved backend plant profile"}
+        sub={plant.species || "Saved plant profile"}
         parent={["My Plants", "plants"]}
       >
         <button
@@ -637,7 +468,12 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
       <div className="split">
         <section className="panel">
           {activePhoto ? (
-            <img className="feature" src={activePhoto} crossOrigin="use-credentials" alt={plant.name} />
+            <img
+              className="feature"
+              src={activePhoto}
+              crossOrigin="use-credentials"
+              alt={plant.name}
+            />
           ) : (
             <div
               className="feature"
@@ -662,7 +498,12 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
                 const url = resolveApiUrl(scan.image_url);
                 return (
                   <button key={`scan-${scan.id}`} type="button" onClick={() => setPic(url)}>
-                    <img className="thumb" alt="Plant scan photo" src={url} crossOrigin="use-credentials" />
+                    <img
+                      className="thumb"
+                      alt="Plant scan photo"
+                      src={url}
+                      crossOrigin="use-credentials"
+                    />
                   </button>
                 );
               })}
@@ -679,22 +520,24 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
             {plant.location ? `${plant.location} · ` : ""}Added {formatIsoDate(plant.created_at)}
             {plant.last_scanned_at ? ` · Last scanned ${formatIsoDate(plant.last_scanned_at)}` : ""}
           </p>
-          <h3>Personal notes</h3>
-          <p>{plant.notes || "Edit your plant to add notes."}</p>
+          <h3>Notes</h3>
+          <p>{plant.notes || "Edit this plant to add growing notes."}</p>
           <h3>Recovery journeys ({journeys.length})</h3>
-          {journeys.map((j) => (
-            <a className="link" href={"#journey/api:" + j.id} key={j.id}>
-              {j.baseline_crop} · {j.baseline_disease} ·{" "}
-              {j.status === "completed" ? "Completed" : "Active"} ({j.latest_status}){" "}
-              <ArrowUpRight />
-            </a>
-          ))}
-          {!journeys.length && (
-            <p>No recovery journeys yet. Scan an eligible affected leaf to start one.</p>
+          {journeys.length === 0 ? (
+            <small>No recovery journeys started for this plant yet.</small>
+          ) : (
+            journeys.map((j) => (
+              <a className="link" href={"#journey/api:" + j.id} key={j.id}>
+                <HeartPulse size={15} />
+                {j.baseline_crop} · {j.baseline_disease} ·{" "}
+                {j.status === "completed" ? "Completed" : "Active"}
+                <ArrowUpRight size={15} />
+              </a>
+            ))
           )}
           <button
             type="button"
-            className="danger"
+            className="danger self-start"
             onClick={() => {
               setDeleteError(null);
               setModal("delete");
@@ -709,12 +552,15 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
       <section className="panel blockspace stack">
         <Section title={`Scan history (${scans.length})`} />
         {scans.length === 0 ? (
-          <small>No scans recorded for this plant yet.</small>
+          <Empty>
+            No scans linked to this plant yet.{" "}
+            <a href={"#scanner/" + formatApiPlantRouteId(plant.id)}>Scan a leaf</a>
+          </Empty>
         ) : (
           scans.map((scan) => {
             const verification = getScanVerificationBadge(scan);
             return (
-              <div className="inset row wrap" key={scan.id} style={{ gap: 12 }}>
+              <div className="row record" key={scan.id} style={{ gap: 12 }}>
                 <img
                   src={resolveApiUrl(scan.image_url)}
                   crossOrigin="use-credentials"
@@ -759,11 +605,11 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
       )}
 
       {modal === "delete" && (
-        <Modal title="Delete saved plant?" close={() => !deleting && setModal("")}>
+        <Modal title="Delete saved plant?" close={() => setModal("")}>
           <p>
-            Delete <strong>{plant.name}</strong> from the backend database? Its recovery journeys
-            and care notes will be removed, while historical scans will be retained as unlinked
-            records.
+            Remove <strong>{plant.name}</strong>? Associated recovery journeys and care notes will
+            be permanently deleted, while historical scans will be retained in your Diagnosis
+            History without a plant link.
           </p>
           {deleteError && (
             <div className="notice row" role="alert">
@@ -790,16 +636,181 @@ function RealPlantDetail({ plantId }: { plantId: string }) {
   );
 }
 
+function DiagnosisHistoryView() {
+  const [scans, setScans] = useState<BackendScan[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    setError(null);
+    listScans({ limit: 100 }, undefined, ctrl.signal)
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setScans(res.scans);
+        setTotal(res.total);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setScans([]);
+        setTotal(0);
+        setError(classifyPlantError(err).message);
+        setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [reloadKey]);
+
+  const filtered = scans.filter((s) => {
+    if (!q.trim()) return true;
+    const hay = [
+      s.linked_plant_name ?? "",
+      s.plant_name ?? "",
+      s.disease_name ?? "",
+      s.prediction_status ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q.trim().toLowerCase());
+  });
+
+  return (
+    <>
+      <Head
+        title="Diagnosis History"
+        sub={
+          loading || error
+            ? "Your saved backend scan history."
+            : `${total} total saved scan${total === 1 ? "" : "s"} in your account.`
+        }
+      >
+        <button
+          type="button"
+          className="btn secondary"
+          disabled={loading}
+          onClick={() => setReloadKey((k) => k + 1)}
+        >
+          <RefreshCw size={16} />
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+        <a className="btn" href="#scanner">
+          <ScanLine />
+          Scan a leaf
+        </a>
+      </Head>
+
+      <div className="filters">
+        <Input
+          type="search"
+          placeholder="Search your scans..."
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+
+      {error ? (
+        <div className="panel stack" role="alert">
+          <div className="row" style={{ gap: 10 }}>
+            <TriangleAlert size={18} />
+            <strong>Could not load diagnosis history</strong>
+          </div>
+          <p>{error}</p>
+          <button
+            type="button"
+            className="btn secondary self-start"
+            onClick={() => setReloadKey((k) => k + 1)}
+          >
+            <RefreshCw size={16} />
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="panel" role="status">
+          <p>Loading your diagnosis history…</p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <Empty>
+          {scans.length === 0 ? (
+            <>
+              No saved scans yet. Run a scan in{" "}
+              <a className="link" href="#scanner">
+                AI Scanner
+              </a>{" "}
+              and start a recovery journey to record scan history.
+            </>
+          ) : (
+            "No scans match your search."
+          )}
+        </Empty>
+      ) : (
+        <div className="panel stack" style={{ gap: 10 }}>
+          {filtered.map((scan) => {
+            const verification = getScanVerificationBadge(scan);
+            const titleLabel = scan.linked_plant_name
+              ? scan.linked_plant_name
+              : scan.plant_name || "Unlinked scan";
+            const conditionLabel = scan.diagnosis_available
+              ? `${scan.plant_name || "Plant"} · ${scan.disease_name || "Assessed"}`
+              : "Inconclusive / unverified screening";
+            const content = (
+              <>
+                <img
+                  src={resolveApiUrl(scan.image_url)}
+                  crossOrigin="use-credentials"
+                  className="thumb"
+                  alt={conditionLabel}
+                />
+                <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                  <strong>{titleLabel}</strong>
+                  <small>
+                    {conditionLabel} · {formatIsoDateTime(scan.captured_at || scan.created_at)}
+                    {scan.analysis?.certainty
+                      ? ` · ${scan.analysis.certainty} certainty`
+                      : scan.diagnosis_available && typeof scan.confidence_percent === "number"
+                        ? ` · ${scan.confidence_percent.toFixed(1)}% confidence`
+                        : ""}
+                    {!scan.plant_id ? " · Unlinked (plant deleted or unassigned)" : ""}
+                  </small>
+                </div>
+                <span className={"badge " + verification.badgeClass}>{verification.label}</span>
+              </>
+            );
+            return scan.plant_id ? (
+              <a
+                key={scan.id}
+                href={"#plant/" + formatApiPlantRouteId(scan.plant_id)}
+                className="row record"
+                style={{ gap: 12 }}
+              >
+                {content}
+              </a>
+            ) : (
+              <div key={scan.id} className="row record" style={{ gap: 12 }}>
+                {content}
+              </div>
+            );
+          })}
+          {total > scans.length && (
+            <small>
+              Showing latest {scans.length} of {total} scans.
+            </small>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function Plants() {
-  const { db, route, id, update } = useApp(),
+  const { route, id } = useApp(),
     [q, search] = useState(""),
-    [filter, setFilter] = useState(route === "plants" ? id : ""),
-    [list, toggle] = useState(false),
     [sort, sortBy] = useState("Default"),
-    [modal, show] = useState(""),
-    [from, start] = useState(""),
-    [to, end] = useState(""),
-    [pic, view] = useState(""),
+    [list, toggle] = useState(false),
+    [modal, setModal] = useState<"" | "add-backend">(""),
     [apiPlants, setApiPlants] = useState<BackendPlant[]>([]),
     [apiLoading, setApiLoading] = useState(true),
     [apiError, setApiError] = useState<string | null>(null),
@@ -808,11 +819,11 @@ export default function Plants() {
   const apiPlantId = route === "plant" ? parseApiPlantId(id) : null;
 
   useEffect(() => {
-    if (route === "history" || route === "plant") return;
+    if (route !== "plants") return;
     const ctrl = new AbortController();
     setApiLoading(true);
     setApiError(null);
-    listPlants({}, undefined, ctrl.signal)
+    listPlants({ limit: 100 }, undefined, ctrl.signal)
       .then((res) => {
         setApiPlants(res.plants);
         setApiLoading(false);
@@ -826,195 +837,32 @@ export default function Plants() {
     return () => ctrl.abort();
   }, [route, reloadKey]);
 
-  const match = (text: string, score: number) =>
-    text.toLowerCase().includes(q.toLowerCase()) && (!filter || status(score) === +filter);
-  const filters = (
-    <>
-      <Input
-        type="search"
-        placeholder={route === "history" ? "Search scans..." : "Search plants..."}
-        value={q}
-        onChange={(e) => search(e.target.value)}
-      />
-      <Filter value={filter} set={setFilter} />
-    </>
-  );
-
   if (route === "history") {
-    const healthy = db.scans.filter((s) => s.score >= 80).length;
-    const issues = db.scans.filter((s) => s.score >= 0 && s.score < 80).length;
-    return (
-      <>
-        <Head
-          title="Diagnosis History"
-          sub={`${db.scans.length} total scans  ·  ${healthy} healthy results  ·  ${issues} potential issues  ·  ${db.scans.filter((s) => s.date >= today(-6)).length} this week`}
-        >
-          <a className="btn" href="#scanner">
-            <ScanLine />
-            Scan Plant
-          </a>
-        </Head>
-        <Demo />
-        <div className="filters">
-          {filters}
-          <label>
-            From
-            <Input
-              type="date"
-              value={from}
-              max={to || today()}
-              onChange={(e) => start(e.target.value)}
-            />
-          </label>
-          <label>
-            To
-            <Input type="date" min={from} value={to} onChange={(e) => end(e.target.value)} />
-          </label>
-        </div>
-        <div className="panel">
-          <Records
-            scans={db.scans.filter(
-              (s) =>
-                match(s.name + s.condition, s.score) && s.date >= from && (!to || s.date <= to),
-            )}
-          />
-        </div>
-      </>
-    );
+    return <DiagnosisHistoryView />;
   }
 
   if (route === "plant") {
     if (apiPlantId) {
       return <RealPlantDetail plantId={apiPlantId} />;
     }
-    const p = db.plants.find((x) => x.id === id);
-    if (!p)
-      return (
-        <Empty>
-          <a href="#plants">Return to My Plants</a>
-        </Empty>
-      );
-    const scans = db.scans.filter((s) => s.pid === id),
-      journeys = db.journeys.filter((j) => j.pid === id);
     return (
-      <>
-        <Head title={p.name} sub={p.species} parent={["My Plants", "plants"]}>
-          <button className="btn secondary" onClick={() => show("edit")}>
-            <Pencil />
-            Edit
-          </button>
-          <a className="btn" href={"#scanner/" + id}>
-            <ScanLine />
-            Scan Plant
-          </a>
-        </Head>
-        <Demo />
-        <div className="split">
-          <section className="panel">
-            <img className="feature" src={pic || p.image} alt={p.name} />
-            <div className="row wrap mt-3">
-              {Array.from(
-                new Set([
-                  p.image,
-                  ...scans.map((s) => s.image),
-                  ...journeys.flatMap((j) => j.entries.map((e) => e.image)),
-                ]),
-              ).map((src, idx) => {
-                const matchedScan = scans.find((s) => s.image === src);
-                const galleryKey =
-                  src === p.image
-                    ? `plant-${p.id}`
-                    : matchedScan
-                      ? `scan-${matchedScan.id}`
-                      : `gallery-${p.id}-${idx}`;
-                return (
-                  <button key={galleryKey} onClick={() => view(src)}>
-                    <img className="thumb" alt="Gallery photo" src={src} />
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-          <section className="panel stack">
-            <div className="between">
-              <h2>Health {p.score >= 0 ? p.score + "%" : ""}</h2>
-              <Badge score={p.score} />
-            </div>
-            <p>
-              {p.location} · Added {date(p.added)}
-            </p>
-            <h3>Personal notes</h3>
-            <p>{p.notes || "Edit your plant to add notes."}</p>
-            <h3>Recovery journeys</h3>
-            {journeys.map((j) => (
-              <a className="link" href={"#journey/" + j.id} key={j.id}>
-                {j.condition} · {j.done ? "Completed" : "Monitoring"} <ArrowUpRight />
-              </a>
-            ))}
-            {!journeys.length && <p>Start tracking from a scan report.</p>}
-            <button className="danger" onClick={() => show("delete")}>
-              <Trash2 />
-              Delete plant
-            </button>
-          </section>
-        </div>
-        <section className="panel blockspace">
-          <Section title="Care schedule" to={"calendar/" + id} label="Add task" />
-          <Tasks pid={id} />
-        </section>
-        <section className="panel">
-          <Section title="Scan history" />
-          <Records scans={scans} />
-        </section>
-        {modal === "edit" && (
-          <PlantForm
-            plant={p}
-            close={() => {
-              show("");
-              view("");
-            }}
-          />
-        )}
-        {modal === "delete" && (
-          <Modal title="Delete demo plant?" close={() => show("")}>
-            <p>Remove {p.name}, its reminders and journeys? Saved reports will stay in History.</p>
-            <button
-              className="btn mt-5"
-              onClick={() => {
-                update(
-                  {
-                    plants: db.plants.filter((x) => x.id !== id),
-                    tasks: db.tasks.filter((t) => t.pid !== id),
-                    journeys: db.journeys.filter((j) => j.pid !== id),
-                    scans: db.scans.map((s) => (s.pid === id ? { ...s, pid: "" } : s)),
-                  },
-                  "Plant removed",
-                );
-                go("plants");
-              }}
-            >
-              Confirm deletion
-            </button>
-          </Modal>
-        )}
-      </>
+      <Empty>
+        Plant profile not found. <a href="#plants">Return to My Plants</a>
+      </Empty>
     );
   }
 
-  const demoPlants = db.plants.filter((p) => match(p.name + p.species, p.score));
   const realPlants = [...filterBackendPlants(apiPlants, q)];
   if (sort === "Recent scans") {
-    demoPlants.sort((a, b) => b.scanned.localeCompare(a.scanned));
     realPlants.sort((a, b) => (b.last_scanned_at || "").localeCompare(a.last_scanned_at || ""));
   }
   if (sort === "Name") {
-    demoPlants.sort((a, b) => a.name.localeCompare(b.name));
     realPlants.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   return (
     <>
-      <Head title="My Green Space" sub="Every plant has a story. Keep track of yours.">
+      <Head title="My Plants" sub="Manage your saved plant profiles and scan histories.">
         <button
           type="button"
           className="btn secondary"
@@ -1024,14 +872,20 @@ export default function Plants() {
           <RefreshCw size={16} />
           {apiLoading ? "Refreshing…" : "Refresh"}
         </button>
-        <button type="button" className="btn" onClick={() => show("add-backend")}>
+        <button type="button" className="btn" onClick={() => setModal("add-backend")}>
           <Plus />
           Add Plant
         </button>
       </Head>
+
       <div className="filters">
-        {filters}
-        <select aria-label="Sort" onChange={(e) => sortBy(e.target.value)}>
+        <Input
+          type="search"
+          placeholder="Search your plants..."
+          value={q}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select aria-label="Sort" value={sort} onChange={(e) => sortBy(e.target.value)}>
           <option>Default</option>
           <option>Recent scans</option>
           <option>Name</option>
@@ -1054,42 +908,39 @@ export default function Plants() {
             <strong>Could not load saved plants</strong>
           </div>
           <p>{apiError}</p>
-          <div className="row wrap">
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
-              <RefreshCw size={16} />
-              Retry loading plants
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn secondary self-start"
+            onClick={() => setReloadKey((k) => k + 1)}
+          >
+            <RefreshCw size={16} />
+            Retry loading plants
+          </button>
         </div>
       ) : apiLoading ? (
         <div className="panel" role="status">
-          <p>Loading saved plants…</p>
+          <p>Loading your plants…</p>
         </div>
       ) : realPlants.length > 0 ? (
         <BackendPlantCards plants={realPlants} list={list} />
       ) : (
         <Empty>
-          {apiPlants.length === 0
-            ? "No saved backend plants yet. Click Add Plant to create one for scanning and recovery tracking."
-            : "No saved backend plants match your search."}
+          {apiPlants.length === 0 ? (
+            <>
+              No plants in your workspace yet. Click <strong>Add Plant</strong> above to add your
+              first plant.
+            </>
+          ) : (
+            "No saved plants match your search."
+          )}
         </Empty>
       )}
 
-      <div className="blockspace">
-        <Demo />
-        <Section title={`Demo plants (local storage · ${demoPlants.length})`} />
-        <Cards plants={demoPlants} list={list} showDemoBadge />
-      </div>
-
       {modal === "add-backend" && (
         <BackendPlantForm
-          close={() => show("")}
+          close={() => setModal("")}
           onSaved={() => {
-            show("");
+            setModal("");
             setReloadKey((k) => k + 1);
           }}
         />
